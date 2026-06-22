@@ -39,6 +39,15 @@ test("skills:list parses", () => {
   assert.ok(!isParseError(cmd) && cmd.name === "skills:list");
 });
 
+test("skills:show requires a skill id", () => {
+  assert.ok(isParseError(parseArgs(["skills:show"])));
+  const ok = parseArgs(["skills:show", "gather-oak-logs"]);
+  assert.ok(!isParseError(ok) && ok.name === "skills:show");
+  if (!isParseError(ok) && ok.name === "skills:show") {
+    assert.equal(ok.skillId, "gather-oak-logs");
+  }
+});
+
 test("unknown command is a parse error", () => {
   assert.ok(isParseError(parseArgs(["frobnicate"])));
 });

@@ -86,6 +86,48 @@ npm run protect:import -- --file data/config/protected-regions.example.json
 #   ...add --replace to overwrite the existing set instead of merging.
 ```
 
+## Safe Skill API & skill library
+
+Generated skills never see the raw bot. They are handed a single typed
+[`SkillContext`](src/skills/context.ts) — the **entire** surface they may touch
+— and nothing else: no Mineflayer internals, no `fs`/`process`/network, no
+`eval`, no `child_process`, no dynamic imports. A
+[static screen](src/skills/sandbox.ts) (`scanForUnsafeCode`) rejects source that
+tries to smuggle those in (mapped to the `UNSAFE_CODE` error); true VM isolation
+lands in a later phase.
+
+- **Protection is below the skill.** Every `SkillContext` method that can break,
+  replace, or place blocks (`gatherBlock`, `placeBlock`, `buildBlueprint`, and
+  any replace) routes through the `ProtectionService` *before* mutating the
+  world and **fails closed** when safety is uncertain. `gatherBlock` filters
+  candidates and only takes safe natural trees; `buildBlueprint` refuses to
+  clear protected blocks (and reports the skipped positions) unless the two-key
+  override is active for that run. A skill physically cannot opt out.
+- **Versioned skill artifacts.** Each skill is a rich artifact (goal schema,
+  preconditions, required items/tools, implementation, examples, success
+  verifier, failure history, embedding placeholder, version, and a
+  `draft | testing | approved | deprecated` status). [`SkillStorage`](src/skills/storage.ts)
+  persists it under `data/skills/<skill_id>/` as `metadata.json` +
+  `implementation.ts`, with an immutable snapshot per version in `versions/`.
+- **Structured observations.** After every action a
+  [snapshot](src/skills/observations.ts) (position, dimension, health/hunger,
+  inventory, equipped item, nearby blocks/entities, active task, last action,
+  result, normalized error, chat) is appended to
+  `data/runs/<run_id>/observations.jsonl`.
+- **Normalized errors.** Raw failures are funneled through
+  [`normalizeError`](src/skills/errors.ts) into a fixed code set
+  (`PATHFINDING_FAILED`, `BLOCK_NOT_FOUND`, `TOOL_MISSING`, `TIMEOUT`,
+  `PROTECTED_REGION_VIOLATION`, `UNSAFE_CODE`, … `UNKNOWN`) with a concrete
+  repair hint, so the repair loop branches on stable categories.
+- **Mock context for tests/dry-runs.** [`MockSkillContext`](src/skills/mockContext.ts)
+  implements the full API against an in-memory [`MockWorld`](src/skills/mockWorld.ts),
+  so skills run end-to-end — protection checks and all — without a server.
+
+```bash
+npm run skills:list                    # list library skills
+npm run skills:show <skill_id>         # full artifact + implementation + versions
+```
+
 ## Requirements
 
 - Node.js >= 20 (developed on Node 25)
@@ -106,6 +148,7 @@ npm run dev                            # config + safety status (health check)
 npm run goal -- "gather 16 oak logs"   # plan & dry-run a concrete goal
 npm run goal -- "build a small starter house"   # fuzzy goal
 npm run skills:list                    # list skills in the local library
+npm run skills:show <skill_id>         # show a skill artifact + version history
 npm run runs:show <run_id>             # show a persisted run record
 
 npm run protect:list                   # list protected regions (anti-griefing)
@@ -142,12 +185,23 @@ src/
     factory.ts            # build a ProtectionService from config + run options
     protectionEvents.ts   # per-run protection-events.jsonl writer
     guard.ts              # WorldGuard (baseline region guard)
+  skills/           # safe execution boundary for generated skills
+    context.ts            # the typed Safe Skill API (SkillContext)
+    mockContext.ts        # MockSkillContext (server-free, protection-checked)
+    mockWorld.ts          # in-memory voxel world for tests/dry-runs
+    storage.ts            # versioned SkillStorage (metadata/impl/versions)
+    types.ts  schema.ts   # skill artifact model + zod validators
+    observations.ts       # structured observation logging
+    errors.ts             # NormalizedError codes + normalizeError + hints
+    sandbox.ts            # static unsafe-code screen (UNSAFE_CODE gate)
 tests/              # node:test suites
 data/               # local-first state (git-ignored)
   skills/  runs/  logs/  world-cache/  config/
+  skills/<skill_id>/metadata.json        # skill artifact (impl + versions/ alongside)
   config/protected-regions.json          # your regions (git-ignored)
   config/protected-regions.example.json  # format reference (tracked)
   runs/<run_id>/protection-events.jsonl  # denied/bypassed actions per run
+  runs/<run_id>/observations.jsonl       # structured per-action observations
 ```
 
 ## Configuration

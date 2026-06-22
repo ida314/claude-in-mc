@@ -10,6 +10,7 @@ export type Command =
   | { name: "dev" }
   | { name: "goal"; text: string }
   | { name: "skills:list" }
+  | { name: "skills:show"; skillId: string }
   | { name: "runs:show"; runId: string }
   | { name: "protect:add"; region: ProtectedRegion }
   | { name: "protect:list" }
@@ -91,6 +92,12 @@ export function parseArgs(argv: string[]): Command | ParseError {
     case "skills:list":
       return { name: "skills:list" };
 
+    case "skills:show": {
+      const skillId = rest[0]?.trim();
+      if (!skillId) return { error: "skills:show requires a <skill_id>" };
+      return { name: "skills:show", skillId };
+    }
+
     case "runs:show": {
       const runId = rest[0]?.trim();
       if (!runId) return { error: "runs:show requires a <run_id>" };
@@ -157,6 +164,7 @@ Usage:
   npm run dev                         Show config + safety status (health check)
   npm run goal -- "<goal text>"       Plan & dry-run a goal
   npm run skills:list                 List skills in the local library
+  npm run skills:show <skill_id>      Show a skill artifact + version history
   npm run runs:show <run_id>          Show a persisted run record
 
 Protection (anti-griefing):

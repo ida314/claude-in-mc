@@ -44,3 +44,13 @@ export function runRecordPath(runId: string): string {
 export function protectionEventsPath(runId: string): string {
   return path.join(DATA_DIRS.runs, runId, "protection-events.jsonl");
 }
+
+/** Absolute path to a run's append-only structured observations log. */
+export function observationsPath(runId: string): string {
+  return path.join(DATA_DIRS.runs, runId, "observations.jsonl");
+}
+
+/** Absolute path to a single skill's directory in the library. */
+export function skillDir(skillId: string): string {
+  return path.join(DATA_DIRS.skills, skillId);
+}

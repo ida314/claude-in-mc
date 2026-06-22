@@ -10,7 +10,8 @@ import { loadConfig, auditSafety } from "../config/index.js";
 import { createLogger } from "../logger/index.js";
 import { DATA_DIRS, ensureDataDirs } from "../storage/paths.js";
 import { runGoal } from "../agent/runner.js";
-import { getRun, getRunEvents, listSkills } from "../agent/store.js";
+import { getRun, getRunEvents } from "../agent/store.js";
+import { SkillStorage } from "../skills/storage.js";
 import {
   addRegion,
   importRegionConfig,
@@ -70,20 +71,34 @@ function cmdGoal(text: string): void {
 
 function cmdSkillsList(): void {
   ensureDataDirs();
-  const skills = listSkills();
+  const skills = new SkillStorage().list();
   if (skills.length === 0) {
     console.log("No skills in the library yet. (data/skills is empty.)");
     return;
   }
   console.log(`Skills (${skills.length}):`);
   for (const s of skills) {
-    const rate = s.stats.attempts
-      ? `${Math.round((s.stats.successes / s.stats.attempts) * 100)}%`
-      : "n/a";
+    const fails = s.failureHistory.length;
     console.log(
-      `  ${s.name}  [${s.status} v${s.version}]  success=${rate}  — ${s.description}`,
+      `  ${s.id}  [${s.status} v${s.version}]  failures=${fails}  — ${s.description}`,
     );
   }
+}
+
+function cmdSkillsShow(skillId: string): void {
+  const storage = new SkillStorage();
+  const skill = storage.load(skillId);
+  if (!skill) {
+    console.error(`No skill found with id: ${skillId}`);
+    process.exitCode = 1;
+    return;
+  }
+  const { implementation, ...meta } = skill;
+  console.log(JSON.stringify(meta, null, 2));
+  const versions = storage.listVersions(skillId);
+  console.log(`\nVersions: ${versions.length ? versions.map((v) => `v${v}`).join(", ") : "(none)"}`);
+  console.log(`\nimplementation.ts (${implementation.split("\n").length} lines):\n`);
+  console.log(implementation);
 }
 
 function cmdRunsShow(runId: string): void {
@@ -194,6 +209,9 @@ export function dispatch(command: Command): void {
       return;
     case "skills:list":
       cmdSkillsList();
+      return;
+    case "skills:show":
+      cmdSkillsShow(command.skillId);
       return;
     case "runs:show":
       cmdRunsShow(command.runId);

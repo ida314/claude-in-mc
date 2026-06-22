@@ -12,6 +12,7 @@
     "cli": "tsx src/cli/index.ts",
     "goal": "tsx src/cli/index.ts goal",
     "skills:list": "tsx src/cli/index.ts skills:list",
+    "skills:show": "tsx src/cli/index.ts skills:show",
     "runs:show": "tsx src/cli/index.ts runs:show",
     "protect:add": "tsx src/cli/index.ts protect:add",
     "protect:list": "tsx src/cli/index.ts protect:list",
