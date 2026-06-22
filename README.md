@@ -42,6 +42,50 @@ through user bases or protected builds.
 `npm run dev` prints the active flags and loudly warns on any unsafe
 combination.
 
+### Protected regions & blocks (anti-griefing)
+
+The [`ProtectionService`](src/safety/protectionService.ts) is the layer that
+keeps the agent from dismantling bases, farms, storage rooms, redstone, paths,
+and portals. It sits **below** the LLM, inside the execution API: the
+block-breaking and block-placing functions themselves refuse unsafe actions —
+safety is never "the model remembering not to break the base."
+
+- **Fail-closed by default.** If the service can't be sure a block is safe to
+  break (unknown id/position, ambiguous surroundings), it does **not** break it.
+- **Two layers of protection:**
+  1. *Protected regions* — named cuboids per dimension, stored in
+     `data/config/protected-regions.json`. Breaking/placing inside is denied.
+  2. *Protected block types* — chests, doors, redstone, beds, furnaces,
+     portals, etc. (matched by block family, so `bed` protects `white_bed` but
+     never `bedrock`). Breaking one anywhere is denied.
+- **Wood-harvest safeguards.** Gather/chop skills only take wood that looks like
+  a *naturally generated tree* (connected leaves / a log column) and is **not**
+  adjacent to base markers (chests, doors, torches, glass, beds, fences, stairs,
+  slabs, redstone, furnaces, crafting tables). If nothing safe is nearby, the
+  agent reports failure and suggests exploring farther rather than chopping the
+  base. See [`selectHarvestableLogs`](src/safety/protectionService.ts).
+- **Disposable-world override** requires **two keys**: config
+  (`ALLOW_DESTRUCTIVE_PROTECTED_ACTIONS=true`) **and** an explicit per-run option
+  (`disableProtection`). Either one alone leaves protection on. Every denial and
+  every bypass is written to `data/runs/<run_id>/protection-events.jsonl`.
+
+`data/config/protected-regions.json` is **git-ignored** (it holds your base
+coordinates). The tracked
+[`protected-regions.example.json`](data/config/protected-regions.example.json)
+documents the format; copy or `protect:import` it to get started.
+
+```bash
+# Define and inspect protected regions:
+npm run protect:add -- --name main_base --dimension overworld \
+                       --min "-100,-64,-100" --max "100,320,100" \
+                       --tags "base,storage" --notes "Main base and farms"
+npm run protect:list
+npm run protect:check -- --pos "0,64,0" --dimension overworld
+npm run protect:remove -- --name main_base
+npm run protect:import -- --file data/config/protected-regions.example.json
+#   ...add --replace to overwrite the existing set instead of merging.
+```
+
 ## Requirements
 
 - Node.js >= 20 (developed on Node 25)
@@ -63,7 +107,13 @@ npm run goal -- "gather 16 oak logs"   # plan & dry-run a concrete goal
 npm run goal -- "build a small starter house"   # fuzzy goal
 npm run skills:list                    # list skills in the local library
 npm run runs:show <run_id>             # show a persisted run record
+
+npm run protect:list                   # list protected regions (anti-griefing)
+npm run protect:check -- --pos "0,64,0" --dimension overworld
 ```
+
+See [Protected regions & blocks](#protected-regions--blocks-anti-griefing) for
+the full set of `protect:*` commands.
 
 Quality gates:
 
@@ -85,10 +135,19 @@ src/
   logger/           # leveled logger with optional JSONL sink
   storage/          # data-dir layout + append-only JSONL store
   agent/            # goal parsing, mock planner/runner, library/run reads
-  safety/           # WorldGuard — protected-region enforcement
+  safety/           # anti-griefing: ProtectionService, regions, block rules
+    protectionService.ts  # canBreakBlock/canPlaceBlock + harvest filtering
+    regions.ts            # protected-region model + config persistence
+    blocks.ts             # block-family matching + base-marker heuristics
+    factory.ts            # build a ProtectionService from config + run options
+    protectionEvents.ts   # per-run protection-events.jsonl writer
+    guard.ts              # WorldGuard (baseline region guard)
 tests/              # node:test suites
 data/               # local-first state (git-ignored)
   skills/  runs/  logs/  world-cache/  config/
+  config/protected-regions.json          # your regions (git-ignored)
+  config/protected-regions.example.json  # format reference (tracked)
+  runs/<run_id>/protection-events.jsonl  # denied/bypassed actions per run
 ```
 
 ## Configuration

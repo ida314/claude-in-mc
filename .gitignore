@@ -16,9 +16,12 @@ data/runs/*
 data/logs/*
 data/world-cache/*
 data/config/*
-# ...but keep the directory scaffold and any committed defaults
+# ...but keep the directory scaffold and any committed defaults/examples
 !data/**/.gitkeep
 !data/config/defaults.json
+# The live protected-regions.json holds your base coordinates — keep it local.
+# The shipped *.example.json documents the format and IS tracked.
+!data/config/protected-regions.example.json
 
 # Logs (root-level only; data/logs is scaffolded via .gitkeep above)
 *.log

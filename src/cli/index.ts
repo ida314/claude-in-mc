@@ -12,11 +12,22 @@ import { DATA_DIRS, ensureDataDirs } from "../storage/paths.js";
 import { runGoal } from "../agent/runner.js";
 import { getRun, getRunEvents, listSkills } from "../agent/store.js";
 import {
+  addRegion,
+  importRegionConfig,
+  loadRegionConfig,
+  regionConfigPath,
+  removeRegion,
+  saveRegionConfig,
+  type ProtectedRegion,
+} from "../safety/regions.js";
+import { createProtectionService } from "../safety/factory.js";
+import {
   HELP_TEXT,
   isParseError,
   parseArgs,
   type Command,
 } from "./parse.js";
+import type { Dimension, Position } from "../types/index.js";
 
 /** Print the active config and any safety warnings. Never prints secrets. */
 function printStatus(): void {
@@ -89,6 +100,87 @@ function cmdRunsShow(runId: string): void {
   }
 }
 
+function fmt(p: Position): string {
+  return `${p.x},${p.y},${p.z}`;
+}
+
+function cmdProtectAdd(region: ProtectedRegion): void {
+  ensureDataDirs();
+  const config = loadRegionConfig();
+  const updated = addRegion(config, region);
+  saveRegionConfig(updated);
+  console.log(
+    `Added protected region "${region.name}" (${region.dimension}) ` +
+      `${fmt(region.min)} -> ${fmt(region.max)}`,
+  );
+  console.log(`Saved to ${regionConfigPath()}`);
+}
+
+function cmdProtectList(): void {
+  const config = loadRegionConfig();
+  if (config.regions.length === 0) {
+    console.log(
+      "No protected regions defined yet. Built-in protected block types still apply.",
+    );
+    console.log(`(Add regions in ${regionConfigPath()} or via protect:add.)`);
+    return;
+  }
+  console.log(`Protected regions (${config.regions.length}):`);
+  for (const r of config.regions) {
+    const tags = r.tags?.length ? `  tags=[${r.tags.join(", ")}]` : "";
+    console.log(`  ${r.name} [${r.dimension}]  ${fmt(r.min)} -> ${fmt(r.max)}${tags}`);
+    if (r.notes) console.log(`      ${r.notes}`);
+  }
+}
+
+function cmdProtectRemove(regionName: string): void {
+  const config = loadRegionConfig();
+  const { config: updated, removed } = removeRegion(config, regionName);
+  if (!removed) {
+    console.error(`No protected region named "${regionName}".`);
+    process.exitCode = 1;
+    return;
+  }
+  saveRegionConfig(updated);
+  console.log(`Removed protected region "${regionName}".`);
+}
+
+function cmdProtectCheck(position: Position, dimension: Dimension): void {
+  const cfg = loadConfig();
+  const service = createProtectionService(cfg);
+  const protectedPos = service.isPositionProtected(position, dimension);
+  const decision = service.canBreakBlock(
+    { name: "stone", position },
+    { dimension, action: "protect:check" },
+  );
+  console.log(`Position ${fmt(position)} in ${dimension}:`);
+  console.log(`  inside protected region: ${protectedPos}`);
+  console.log(`  break a generic block here: ${service.explainDecision(decision)}`);
+  if (service.protectionDisabled) {
+    console.log(
+      "  NOTE: protection is currently BYPASSED by config + run options.",
+    );
+  }
+}
+
+function cmdProtectImport(file: string, mode: "merge" | "replace"): void {
+  ensureDataDirs();
+  const current = loadRegionConfig();
+  let result;
+  try {
+    result = importRegionConfig(current, file, mode);
+  } catch (err) {
+    console.error(`Failed to import "${file}": ${(err as Error).message}`);
+    process.exitCode = 1;
+    return;
+  }
+  saveRegionConfig(result.config);
+  console.log(
+    `Imported ${result.imported} region(s) from ${file} (mode: ${mode}). ` +
+      `Library now has ${result.config.regions.length}.`,
+  );
+}
+
 export function dispatch(command: Command): void {
   switch (command.name) {
     case "help":
@@ -105,6 +197,21 @@ export function dispatch(command: Command): void {
       return;
     case "runs:show":
       cmdRunsShow(command.runId);
+      return;
+    case "protect:add":
+      cmdProtectAdd(command.region);
+      return;
+    case "protect:list":
+      cmdProtectList();
+      return;
+    case "protect:remove":
+      cmdProtectRemove(command.regionName);
+      return;
+    case "protect:check":
+      cmdProtectCheck(command.position, command.dimension);
+      return;
+    case "protect:import":
+      cmdProtectImport(command.file, command.mode);
       return;
   }
 }

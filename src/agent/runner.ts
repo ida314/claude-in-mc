@@ -17,6 +17,8 @@ import { makeId } from "./ids.js";
 import { parseGoal } from "./goalParser.js";
 import { ensureDataDirs, runRecordPath, runLogPath } from "../storage/paths.js";
 import { appendJsonl } from "../storage/jsonl.js";
+import { createProtectionService } from "../safety/factory.js";
+import { runProtectionSink } from "../safety/protectionEvents.js";
 
 /** Deterministic mock decomposition of a goal into subgoals. */
 function planFor(goal: SkillGoal, now: number): AgentPlan {
@@ -81,6 +83,11 @@ export interface RunGoalOptions {
   logger: Logger;
   /** Override the clock for tests. */
   now?: number;
+  /**
+   * Explicit per-run request to disable world protection. Only takes effect if
+   * config also sets ALLOW_DESTRUCTIVE_PROTECTED_ACTIONS (two-key override).
+   */
+  disableProtection?: boolean;
 }
 
 /**
@@ -122,6 +129,22 @@ export function runGoal(opts: RunGoalOptions): AgentRun {
 
   event(`Parsed goal as ${goal.kind}`, { goalId: goal.id, text: goal.text });
   event(`Planned ${plan.subgoals.length} subgoal(s)`);
+
+  // Build the protection layer for this run and record its posture. Even
+  // though Phase 1 has no executor, the run log must clearly state whether
+  // protection is active so disabled-protection runs are auditable.
+  const protection = createProtectionService(opts.config, {
+    disableProtection: opts.disableProtection ?? false,
+    recordEvent: runProtectionSink(runId),
+  });
+  if (protection.protectionDisabled) {
+    event(
+      "WORLD PROTECTION DISABLED for this run (config override + run option). " +
+        "Destructive actions in protected regions are permitted — disposable world only.",
+    );
+  } else {
+    event("World protection ACTIVE — destructive actions are guarded by ProtectionService.");
+  }
 
   if (!live) {
     event(

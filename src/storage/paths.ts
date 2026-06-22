@@ -39,3 +39,8 @@ export function runLogPath(runId: string): string {
 export function runRecordPath(runId: string): string {
   return path.join(DATA_DIRS.runs, `${runId}.json`);
 }
+
+/** Absolute path to a run's append-only protection-events log. */
+export function protectionEventsPath(runId: string): string {
+  return path.join(DATA_DIRS.runs, runId, "protection-events.jsonl");
+}
