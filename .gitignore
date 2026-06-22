@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Secrets & local environment — NEVER commit real values
+.env
+.env.*
+!.env.example
+
+# Generated agent data (local-first state; not source)
+data/skills/*
+data/runs/*
+data/logs/*
+data/world-cache/*
+data/config/*
+# ...but keep the directory scaffold and any committed defaults
+!data/**/.gitkeep
+!data/config/defaults.json
+
+# Logs (root-level only; data/logs is scaffolded via .gitkeep above)
+*.log
+/logs/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# Minecraft / auth caches that may contain tokens
+.minecraft/
+*_cache.json
+nmp-cache/

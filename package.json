@@ -1,0 +1,29 @@
+{
+  "name": "claude-in-mc",
+  "version": "0.1.0",
+  "description": "Local-first Minecraft agent framework (Voyager-inspired): LLMs plan and generate skills, deterministic typed tools execute, generated skills are validated, sandboxed, executed, and verified before promotion.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx src/index.ts",
+    "cli": "tsx src/cli/index.ts",
+    "goal": "tsx src/cli/index.ts goal",
+    "skills:list": "tsx src/cli/index.ts skills:list",
+    "runs:show": "tsx src/cli/index.ts runs:show",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:watch": "node --import tsx --test --watch tests/*.test.ts"
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.5.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
