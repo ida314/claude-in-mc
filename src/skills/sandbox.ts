@@ -38,6 +38,18 @@ export const UNSAFE_PATTERNS: readonly UnsafePattern[] = [
   { re: /\b(fetch|XMLHttpRequest|WebSocket)\s*\(/, reason: "network access is forbidden" },
   { re: /\bReflect\s*\.\s*(get|set|apply|construct)/, reason: "Reflect metaprogramming is forbidden" },
   { re: /\bconstructor\s*\.\s*constructor\b/, reason: "constructor.constructor escape is forbidden" },
+  // Raw Mineflayer / world internals: a generated skill may only touch the
+  // typed SkillContext, never the bot object or prismarine/vec3 internals.
+  { re: /\bmineflayer\b/i, reason: "raw Mineflayer access is forbidden — use the SkillContext" },
+  { re: /\bprismarine\b/i, reason: "prismarine internals are forbidden" },
+  { re: /\bvec3\b/i, reason: "raw vec3 access is forbidden" },
+  { re: /\bbot\b/, reason: "direct bot access is forbidden — use the SkillContext API" },
+  // Attempts to reach or disable the ProtectionService are rejected outright.
+  { re: /\bProtectionService\b/, reason: "referencing ProtectionService is forbidden" },
+  {
+    re: /\b(disableProtection|protectionDisabled|overrideRunRequested|overrideConfigAllowed|allowDestructiveProtectedActions)\b/,
+    reason: "attempting to bypass protection is forbidden",
+  },
 ];
 
 export interface UnsafeScanResult {

@@ -11,6 +11,8 @@ import { createLogger } from "../logger/index.js";
 import { DATA_DIRS, ensureDataDirs } from "../storage/paths.js";
 import { runAgentGoal } from "../agent/loop.js";
 import { loadRunRecord } from "../agent/runRecord.js";
+import { createLlmClient } from "../llm/index.js";
+import { makeSkillGenerator, type SkillGenerator } from "../skills/generator.js";
 import { getRun, getRunEvents } from "../agent/store.js";
 import { SkillStorage } from "../skills/storage.js";
 import {
@@ -72,7 +74,22 @@ async function cmdGoal(text: string): Promise<void> {
   if (!cfg.features.liveExecution) {
     logger.info("ENABLE_LIVE_EXECUTION=false — mock/dry-run: planning + mock skill execution only.");
   }
-  const run = await runAgentGoal({ goalText: text, config: cfg, logger });
+
+  // Skill generation is opt-in. When enabled, author candidates against the
+  // configured (local or cloud) OpenAI-compatible endpoint; the loop still gates
+  // every candidate through static validation + the sandbox before running it.
+  let skillGenerator: SkillGenerator | undefined;
+  if (cfg.features.skillGeneration) {
+    logger.info(`ENABLE_SKILL_GENERATION=true — unmatched subgoals may generate skills via ${cfg.llm.model}.`);
+    skillGenerator = makeSkillGenerator({ client: createLlmClient(cfg) });
+  }
+
+  const run = await runAgentGoal({
+    goalText: text,
+    config: cfg,
+    logger,
+    ...(skillGenerator ? { skillGenerator } : {}),
+  });
 
   const fr = run.finalResult;
   const genNeeded = run.attempts.filter((a) => a.skillGenerationNeeded).length;

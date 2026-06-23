@@ -8,17 +8,20 @@ The system controls a Minecraft account through a [Mineflayer](https://github.co
 bot. It is designed to handle both **concrete** commands (`gather 64 oak logs`)
 and **fuzzy/abstract** ones (`build a small starter house`).
 
-> **Status:** foundation + safe skill/verification layers + the planning layer
-> and Voyager-like run loop. Shipped so far: the project scaffold, config, core
-> types, storage, logging, the CLI, the safety baseline, the Safe Skill API with
-> anti-griefing protection, the skill library, structured observations, error
-> normalization, the verifier subsystem (deterministic + fail-closed fuzzy),
-> skill-promotion rules, seven approved built-in skills, a provider-agnostic LLM
-> client, a strict-JSON planner (LLM + deterministic mock), a ranked skill
-> selector, and the agent run loop with rich run records. Still to come: the live
-> Mineflayer executor, the LLM skill generator/repair loop, real embedding-based
-> retrieval, and true VM sandbox isolation. **Nothing here connects to a live
-> server or runs LLM-authored code yet — goals dry-run with mock execution.**
+> **Status:** foundation + safe skill/verification layers + the planning/run
+> loop + the gated skill generator, sandbox, and repair loop. Shipped so far: the
+> project scaffold, config, core types, storage, logging, the CLI, the safety
+> baseline, the Safe Skill API with anti-griefing protection, the skill library,
+> structured observations, error normalization, the verifier subsystem
+> (deterministic + fail-closed fuzzy), skill-promotion rules, seven approved
+> built-in skills, a provider-agnostic LLM client, a strict-JSON planner (LLM +
+> deterministic mock), a ranked skill selector, the agent run loop with rich run
+> records, and — behind `ENABLE_SKILL_GENERATION` — an LLM skill generator,
+> static validation, a `node:vm` dry-run sandbox (with per-skill action + time
+> budgets), and a skill repair loop with versioning. Still to come: the live
+> Mineflayer executor and real embedding-based retrieval. **Nothing here connects
+> to a live server — goals dry-run with mock execution, and generated code runs
+> only in the restricted sandbox after passing static validation.**
 
 ## Core architectural principle
 
@@ -192,13 +195,17 @@ deterministic code selects skills, executes them, and verifies the result.
    examples), and an optional [embedding](src/skills/embeddings.ts) similarity.
    Embeddings are **optional and pluggable** — selection is fully functional
    without them.
-4. **Skill runner** ([`src/agent/skillRunner.ts`](src/agent/skillRunner.ts))
-   executes the selected skill. The default `MockSkillRunner` runs built-ins
-   in-process against a `MockSkillContext` (**dry-run / mock by default**); a live
-   Mineflayer runner is a future implementation of the same interface.
+4. **Skill runner** ([`src/skills/sandboxRunner.ts`](src/skills/sandboxRunner.ts))
+   executes the selected skill. The default `DefaultSkillRunner` runs trusted
+   built-ins in-process against a `MockSkillContext` and routes any other skill
+   (e.g. a freshly generated one) through the restricted `SandboxSkillRunner`
+   (**dry-run / mock by default**); a live Mineflayer runner is a future
+   implementation of the same interface.
 5. If **no adequate skill** exists, the subgoal is flagged
-   *skill-generation-needed* — the loop does **not** generate one unless
-   `ENABLE_SKILL_GENERATION=true` (the generator itself lands in a later run).
+   *skill-generation-needed*. The loop generates one **only** when
+   `ENABLE_SKILL_GENERATION=true` **and** a generator is supplied; the candidate
+   must clear every gate (see [Skill generation](#skill-generation-validation--sandbox)
+   below) before it is selected and run.
 6. **Verifier** checks each subgoal against its criteria, ANDed with a
    no-protection-violations gate — a subgoal that touched a protected region/block
    **fails verification**. On failure the
@@ -207,15 +214,54 @@ deterministic code selects skills, executes them, and verifies the result.
    failure, unsafe-code attempt, protected-region violation, …).
 7. The loop repeats per subgoal up to the attempt cap, until the step budget is
    reached, then stores a rich [`AgentRunRecord`](src/agent/runRecord.ts):
-   `run_id`, `user_goal`, `plan`, selected skills, generated-skills placeholder,
-   per-subgoal attempts (with verifier output + normalized error + analysis),
-   observations, protection events, final result, and verifier output.
+   `run_id`, `user_goal`, `plan`, selected skills, generated skills, per-subgoal
+   attempts (with verifier output + normalized error + analysis), observations,
+   protection events, final result, and verifier output.
 
 ```bash
 npm run goal -- "gather 16 oak logs"            # concrete: gather → verify
 npm run goal -- "build a small starter house near spawn"  # fuzzy: gather → build → verify
 npm run runs:show <run_id>                      # inspect the stored run record
 ```
+
+## Skill generation, validation & sandbox
+
+When a subgoal has no matching approved skill and `ENABLE_SKILL_GENERATION=true`,
+the agent can author a new one — but only behind strict, fail-closed gates. The
+LLM writes a proposal; **deterministic code decides whether it ever runs**.
+
+1. **Generate** ([`src/skills/generator.ts`](src/skills/generator.ts)): the model
+   returns one JSON object — skill metadata, preconditions, a **verifier
+   proposal**, a **test-scenario proposal**, and TypeScript `code` wrapped in
+   `export async function runSkill(ctx, goal): Promise<SkillResult>`. Critical
+   rule: **verifiers first** — a proposal with no clear, machine-checkable success
+   condition is rejected, never generated.
+2. **Static validation** ([`src/skills/staticValidation.ts`](src/skills/staticValidation.ts)
+   + [`sandbox.ts`](src/skills/sandbox.ts)) forbids `eval`/`Function`/`require`/
+   dynamic `import`, `process`/`fs`/`net`/`http`/`child_process`, `globalThis`
+   escapes, raw Mineflayer/bot internals, any `ProtectionService` bypass, and
+   every value import (only `import type` survives). **Code that fails is never
+   executed, and the attempt is logged** ([`unsafeAudit.ts`](src/skills/unsafeAudit.ts)).
+3. **Sandbox dry-run** ([`src/skills/sandboxRunner.ts`](src/skills/sandboxRunner.ts)):
+   the source is transpiled and run in a restricted `node:vm` context with **no
+   ambient capability** (no `require`/`process`/`global`), a **per-skill action
+   budget**, and a **wall-clock timeout**. The skill only touches the world
+   through the `SkillContext`, which routes every mutation through the
+   ProtectionService — so generated code **cannot** reach the bot or bypass
+   protection.
+4. **Verify + promote** ([`src/skills/generation.ts`](src/skills/generation.ts)):
+   the proposed verifier checks the post-run state. A skill is promoted only when
+   static validation passed, the test ran, the verifier succeeded, and **no
+   protection violation or unsafe-code attempt occurred**.
+5. **Repair** ([`src/skills/repair.ts`](src/skills/repair.ts)): a failing skill is
+   sent back to the model with the goal, observations, normalized errors, verifier
+   failure reasons, and any protection violations. Each patch is re-validated and
+   re-sandboxed; the **version is incremented** (prior versions are preserved on
+   disk). A skill that **repeatedly attempts protected actions** is **quarantined
+   as `unsafe`** instead of being repaired forever.
+
+Generation stays **off by default**. Even on, nothing acts in a live world — the
+sandbox runs against the in-memory mock world.
 
 ## Requirements
 
@@ -277,7 +323,7 @@ src/
     mockPlanner.ts        # deterministic decomposition for offline runs/tests
   agent/            # goal parsing + the Voyager-like run loop
     goalParser.ts         # concrete vs fuzzy classification + target extraction
-    loop.ts               # plan -> select -> run -> observe -> verify -> record
+    loop.ts               # plan -> select -> (generate) -> run -> verify -> record
     skillRunner.ts        # SkillRunner interface + MockSkillRunner (built-ins)
     errorAnalyzer.ts      # normalized error -> loop failure categories
     runRecord.ts          # rich AgentRunRecord model + zod schema + IO
@@ -298,6 +344,12 @@ src/
     observations.ts       # structured observation logging
     errors.ts             # NormalizedError codes + normalizeError + hints
     sandbox.ts            # static unsafe-code screen (UNSAFE_CODE gate)
+    staticValidation.ts   # import allow-list + runSkill check + unsafe screen
+    sandboxRunner.ts      # node:vm dry-run sandbox (action/time budgets) + runners
+    generator.ts          # LLM skill generator (verifier-first, fail-closed)
+    repair.ts             # LLM repair: patch + version bump + Safe-API boundary
+    generation.ts         # gated generate→validate→sandbox-test→promote + repair loop
+    unsafeAudit.ts        # append-only log of rejected unsafe-code attempts
     promotion.ts          # draft→testing→approved rules + unsafe quarantine
     selector.ts           # ranked skill retrieval (exact/keyword/tag/embedding)
     embeddings.ts         # optional, pluggable embedding provider interface
@@ -310,6 +362,7 @@ tests/              # node:test suites
 data/               # local-first state (git-ignored)
   skills/  runs/  logs/  world-cache/  config/
   skills/<skill_id>/metadata.json        # skill artifact (impl + versions/ alongside)
+  skills/_unsafe-attempts.jsonl          # audit log of rejected unsafe generated code
   config/protected-regions.json          # your regions (git-ignored)
   config/protected-regions.example.json  # format reference (tracked)
   runs/<run_id>/protection-events.jsonl  # denied/bypassed actions per run

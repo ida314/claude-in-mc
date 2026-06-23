@@ -37,6 +37,9 @@ import { normalizeError, type NormalizedError } from "../skills/errors.js";
 import { SkillStorage } from "../skills/storage.js";
 import { BUILTIN_SKILLS, BUILTIN_IMPL_BY_ID } from "../skills/builtins/index.js";
 import { selectBestSkill } from "../skills/selector.js";
+import { DefaultSkillRunner } from "../skills/sandboxRunner.js";
+import { generateAndValidateSkill } from "../skills/generation.js";
+import type { SkillGenerator } from "../skills/generator.js";
 import type { SkillArtifact } from "../skills/types.js";
 import {
   combineVerifiers,
@@ -49,7 +52,7 @@ import {
   type VerifierResult,
 } from "../verify/index.js";
 import { makeMockPlanner, type Plan, type PlanSubgoal, type Planner } from "../planner/index.js";
-import { MockSkillRunner, type SkillRunner } from "./skillRunner.js";
+import type { SkillRunner } from "./skillRunner.js";
 import { analyzeFailure } from "./errorAnalyzer.js";
 import {
   saveRunRecord,
@@ -63,7 +66,13 @@ export interface RunAgentOptions {
   logger: Logger;
   /** Planner to decompose the goal. Defaults to the deterministic mock planner. */
   planner?: Planner;
-  /** Skill execution backend. Defaults to a mock runner over the built-ins. */
+  /**
+   * Skill generator (Run 6). Only consulted when ENABLE_SKILL_GENERATION=true and
+   * a subgoal has no matching approved skill. Omitted by default, so offline runs
+   * never generate — they only flag the need.
+   */
+  skillGenerator?: SkillGenerator;
+  /** Skill execution backend. Defaults to a runner that sandboxes non-built-ins. */
   runner?: SkillRunner;
   /** Skills available for selection. Defaults to disk skills + built-ins. */
   skills?: readonly SkillArtifact[];
@@ -234,6 +243,39 @@ function mergedApprovedSkills(): SkillArtifact[] {
   return out;
 }
 
+/**
+ * Try to generate a skill for a subgoal through the gated pipeline. Returns the
+ * generated artifact only when it passed every gate (static validation, sandbox
+ * test, verifier, no protection violations); otherwise null. Never throws.
+ */
+async function tryGenerateSkill(
+  sg: PlanSubgoal,
+  generator: SkillGenerator,
+  deps: { regions?: RegionConfig["regions"]; persistAudit?: boolean; now: number; logger: Logger },
+): Promise<SkillArtifact | null> {
+  const outcome = await generateAndValidateSkill(
+    {
+      subgoalId: sg.id,
+      goalText: sg.description,
+      type: sg.type,
+      successCriteria: sg.successCriteria,
+    },
+    {
+      generator,
+      ...(deps.regions ? { regions: deps.regions } : {}),
+      ...(deps.persistAudit ? { persistAudit: true } : {}),
+      now: deps.now,
+      logger: deps.logger,
+    },
+  );
+  if (outcome.status === "generated") return outcome.skill;
+  deps.logger.warn(
+    `skill generation for ${sg.id} did not pass the gates: ${outcome.status}` +
+      ("message" in outcome ? ` (${outcome.message})` : ""),
+  );
+  return null;
+}
+
 // --- the loop --------------------------------------------------------------
 
 /**
@@ -251,8 +293,10 @@ export async function runAgentGoal(opts: RunAgentOptions): Promise<AgentRunRecor
   const goal = parseGoal(opts.goalText, now);
 
   const planner = opts.planner ?? makeMockPlanner();
-  const runner = opts.runner ?? new MockSkillRunner(BUILTIN_IMPL_BY_ID);
-  const skills = opts.skills ?? mergedApprovedSkills();
+  const runner = opts.runner ?? new DefaultSkillRunner(BUILTIN_IMPL_BY_ID);
+  // Library is mutable: a freshly generated skill is added so it can be run and
+  // re-selected within the same run.
+  const library: SkillArtifact[] = [...(opts.skills ?? mergedApprovedSkills())];
 
   const protectionEvents: ProtectionEvent[] = [];
   const observations: StructuredObservation[] = [];
@@ -287,7 +331,7 @@ export async function runAgentGoal(opts: RunAgentOptions): Promise<AgentRunRecor
       goalText: goal.text,
       goalKind: goal.kind,
       ...(goal.target ? { target: goal.target } : {}),
-      availableSkills: skills
+      availableSkills: library
         .filter((s) => s.status === "approved")
         .map((s) => ({ id: s.id, name: s.name, description: s.description, tags: s.tags })),
     });
@@ -344,39 +388,62 @@ export async function runAgentGoal(opts: RunAgentOptions): Promise<AgentRunRecor
       steps++;
       attemptNo++;
 
-      const best = await selectBestSkill(skills, {
+      let best = await selectBestSkill(library, {
         query: sg.description,
         preferredSkill: sg.preferredSkill,
         type: sg.type,
       });
 
-      // --- no adequate skill: mark generation needed -----------------------
+      // --- no adequate skill: generate (if enabled) or mark needed ---------
       if (!best) {
         const genEnabled = config.features.skillGeneration;
-        if (genEnabled) generatedSkills.push(`${sg.id}:${sg.type}`);
-        attempts.push({
-          subgoalId: sg.id,
-          description: sg.description,
-          type: sg.type,
-          attempt: attemptNo,
-          skillId: null,
-          skillGenerationNeeded: true,
-          status: "skill_generation_needed",
-          output: null,
-          verification: null,
-          error: null,
-          analysis: {
-            category: "missing_precondition",
-            summary: genEnabled
-              ? "no approved skill matched this subgoal; skill generation is enabled but the generator is not implemented yet (Run 6)"
-              : "no approved skill matched this subgoal; set ENABLE_SKILL_GENERATION=true to allow generating one",
-            normalized: null,
-            retryable: false,
-            recommendedNextActions: ["author or generate a skill that satisfies this subgoal"],
-          },
-        });
-        log.warn(`Subgoal ${sg.id} (${sg.type}): no approved skill — skill generation needed.`);
-        break; // retrying without a skill cannot help
+
+        if (genEnabled && opts.skillGenerator) {
+          const generated = await tryGenerateSkill(sg, opts.skillGenerator, {
+            ...(opts.regionConfig ? { regions: opts.regionConfig.regions } : {}),
+            ...(persist ? { persistAudit: true } : {}),
+            now,
+            logger: log,
+          });
+          if (generated) {
+            library.push(generated);
+            if (persist) new SkillStorage().save(generated);
+            generatedSkills.push(generated.id);
+            log.info(`Generated skill ${generated.id} for subgoal ${sg.id} (status ${generated.status}).`);
+            best = { skill: generated, score: 100, matchedBy: [], reasons: ["freshly generated skill"] };
+            // fall through to execution below with the new skill selected
+          }
+        }
+
+        if (!best) {
+          if (genEnabled && opts.skillGenerator) generatedSkills.push(`${sg.id}:${sg.type}:rejected`);
+          attempts.push({
+            subgoalId: sg.id,
+            description: sg.description,
+            type: sg.type,
+            attempt: attemptNo,
+            skillId: null,
+            skillGenerationNeeded: true,
+            status: "skill_generation_needed",
+            output: null,
+            verification: null,
+            error: null,
+            analysis: {
+              category: "missing_precondition",
+              summary:
+                genEnabled && opts.skillGenerator
+                  ? "no approved skill matched and generation did not yield a verifiable, safe skill"
+                  : genEnabled
+                    ? "no approved skill matched; ENABLE_SKILL_GENERATION is on but no generator was supplied to this run"
+                    : "no approved skill matched this subgoal; set ENABLE_SKILL_GENERATION=true to allow generating one",
+              normalized: null,
+              retryable: false,
+              recommendedNextActions: ["author or generate a skill that satisfies this subgoal"],
+            },
+          });
+          log.warn(`Subgoal ${sg.id} (${sg.type}): no approved skill — skill generation needed.`);
+          break; // retrying without a skill cannot help
+        }
       }
 
       const skill = best.skill;

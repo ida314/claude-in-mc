@@ -133,3 +133,41 @@ export type SkillEntry = (
   ctx: SkillContext,
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown> | void>;
+
+/**
+ * The structured goal handed to a generated skill's `runSkill`. It carries the
+ * subgoal text plus the machine-usable parameters/criteria the planner emitted,
+ * and nothing else — like {@link SkillContext}, it is free of ambient capability.
+ */
+export interface SkillGoal {
+  /** Human-readable goal/subgoal description. */
+  description: string;
+  /** Machine-usable parameters (from the subgoal's success criteria). */
+  params: Record<string, unknown>;
+  /** Optional explicit success criteria the verifier will check. */
+  successCriteria?: Record<string, unknown>;
+}
+
+/**
+ * The structured result a generated skill returns. Generated skills declare
+ * their own success/summary; deterministic verification still has the final say
+ * on whether the subgoal is considered met.
+ */
+export interface SkillResult {
+  success: boolean;
+  summary: string;
+  observations?: string[];
+  data?: Record<string, unknown>;
+}
+
+/**
+ * The contract a generated skill's source must satisfy:
+ *
+ *   export async function runSkill(ctx: SkillContext, goal: SkillGoal): Promise<SkillResult>
+ *
+ * The function receives ONLY the typed {@link SkillContext} and a plain
+ * {@link SkillGoal}; it has no access to the bot, the process, the filesystem,
+ * the network, or any other host capability. The sandbox enforces this at
+ * execution time; static validation enforces it before the code is ever run.
+ */
+export type RunSkill = (ctx: SkillContext, goal: SkillGoal) => Promise<SkillResult>;
