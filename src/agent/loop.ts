@@ -28,10 +28,11 @@ import { makeId } from "./ids.js";
 import { parseGoal } from "./goalParser.js";
 import { createProtectionService } from "../safety/factory.js";
 import { appendProtectionEvent } from "../safety/protectionEvents.js";
-import type { ProtectionEvent } from "../safety/protectionService.js";
+import type { ProtectionEvent, ProtectionService } from "../safety/protectionService.js";
 import type { RegionConfig } from "../safety/regions.js";
 import { MockWorld } from "../skills/mockWorld.js";
 import { MockSkillContext } from "../skills/mockContext.js";
+import type { ExecutionContext } from "../skills/context.js";
 import { appendObservation, type StructuredObservation } from "../skills/observations.js";
 import { normalizeError, type NormalizedError } from "../skills/errors.js";
 import { SkillStorage } from "../skills/storage.js";
@@ -60,10 +61,32 @@ import {
   type SubgoalAttempt,
 } from "./runRecord.js";
 
+/** Dependencies a context factory needs to wire itself into a run. */
+export interface ContextFactoryDeps {
+  protection: ProtectionService;
+  observationSink: (obs: StructuredObservation) => void;
+  goalId: string;
+}
+
+/**
+ * Builds the {@link ExecutionContext} the loop drives. The default builds a
+ * {@link MockSkillContext} over an in-memory world (dry-run); the live bot
+ * supplies one that builds a {@link import("../live/liveContext.js").LiveSkillContext}
+ * bound to a real adapter. Either way the loop is identical.
+ */
+export type ExecutionContextFactory = (deps: ContextFactoryDeps) => ExecutionContext;
+
 export interface RunAgentOptions {
   goalText: string;
   config: Config;
   logger: Logger;
+  /**
+   * Build the execution context (perception + Safe API). Defaults to a mock
+   * context over an in-memory world. Supply a live-bot-backed factory to run a
+   * goal against a real server (requires ENABLE_LIVE_EXECUTION + an explicit
+   * runner with mode "live").
+   */
+  makeContext?: ExecutionContextFactory;
   /** Planner to decompose the goal. Defaults to the deterministic mock planner. */
   planner?: Planner;
   /**
@@ -310,18 +333,28 @@ export async function runAgentGoal(opts: RunAgentOptions): Promise<AgentRunRecor
     },
   });
 
-  const scene = defaultScene();
-  const ctx = new MockSkillContext({
+  const observationSink = (o: StructuredObservation): void => {
+    observations.push(o);
+    if (persist) appendObservation(runId, o);
+  };
+
+  const defaultMockContext: ExecutionContextFactory = ({ protection: p, observationSink: sink, goalId }) => {
+    const scene = defaultScene();
+    return new MockSkillContext({
+      protection: p,
+      world: opts.world ?? scene.world,
+      inventory: opts.inventory ?? scene.inventory,
+      searchRadius: opts.searchRadius ?? 64,
+      goalId,
+      ...(opts.now !== undefined ? { clock: () => now } : {}),
+      observationSink: sink,
+    });
+  };
+
+  const ctx: ExecutionContext = (opts.makeContext ?? defaultMockContext)({
     protection,
-    world: opts.world ?? scene.world,
-    inventory: opts.inventory ?? scene.inventory,
-    searchRadius: opts.searchRadius ?? 64,
+    observationSink,
     goalId: goal.id,
-    ...(opts.now !== undefined ? { clock: () => now } : {}),
-    observationSink: (o) => {
-      observations.push(o);
-      if (persist) appendObservation(runId, o);
-    },
   });
 
   // --- plan (fail closed) --------------------------------------------------

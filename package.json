@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "cli": "tsx src/cli/index.ts",
+    "bot": "tsx src/cli/bot.ts",
     "goal": "tsx src/cli/index.ts goal",
     "skills:list": "tsx src/cli/index.ts skills:list",
     "skills:show": "tsx src/cli/index.ts skills:show",
@@ -32,5 +33,9 @@
     "@types/node": "^22.5.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0"
+  },
+  "optionalDependencies": {
+    "mineflayer": "^4.37.1",
+    "mineflayer-pathfinder": "^2.4.5"
   }
 }

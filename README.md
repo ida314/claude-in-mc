@@ -9,19 +9,23 @@ bot. It is designed to handle both **concrete** commands (`gather 64 oak logs`)
 and **fuzzy/abstract** ones (`build a small starter house`).
 
 > **Status:** foundation + safe skill/verification layers + the planning/run
-> loop + the gated skill generator, sandbox, and repair loop. Shipped so far: the
-> project scaffold, config, core types, storage, logging, the CLI, the safety
-> baseline, the Safe Skill API with anti-griefing protection, the skill library,
-> structured observations, error normalization, the verifier subsystem
-> (deterministic + fail-closed fuzzy), skill-promotion rules, seven approved
-> built-in skills, a provider-agnostic LLM client, a strict-JSON planner (LLM +
-> deterministic mock), a ranked skill selector, the agent run loop with rich run
-> records, and — behind `ENABLE_SKILL_GENERATION` — an LLM skill generator,
+> loop + the gated skill generator, sandbox, and repair loop + the live Mineflayer
+> backend. Shipped so far: the project scaffold, config, core types, storage,
+> logging, the CLI, the safety baseline, the Safe Skill API with anti-griefing
+> protection, the skill library, structured observations, error normalization, the
+> verifier subsystem (deterministic + fail-closed fuzzy), skill-promotion rules,
+> seven approved built-in skills, a provider-agnostic LLM client, a strict-JSON
+> planner (LLM + deterministic mock), a ranked skill selector, the agent run loop
+> with rich run records, behind `ENABLE_SKILL_GENERATION` an LLM skill generator,
 > static validation, a `node:vm` dry-run sandbox (with per-skill action + time
-> budgets), and a skill repair loop with versioning. Still to come: the live
-> Mineflayer executor and real embedding-based retrieval. **Nothing here connects
-> to a live server — goals dry-run with mock execution, and generated code runs
-> only in the restricted sandbox after passing static validation.**
+> budgets) and a skill repair loop with versioning, and — behind
+> `ENABLE_LIVE_EXECUTION` — a live [Mineflayer](https://github.com/PrismarineJS/mineflayer)
+> backend: connect/spawn/reconnect lifecycle, a no-dig pathfinder profile, and
+> live Safe-API implementations that route every destructive action through the
+> ProtectionService. Still to come: real embedding-based retrieval and a Baritone
+> backend. **Live execution is OFF by default — goals dry-run with mock execution,
+> generated code runs only in the restricted sandbox, and the bot connects to a
+> real server only when `ENABLE_LIVE_EXECUTION=true`.**
 
 ## Core architectural principle
 
@@ -199,8 +203,10 @@ deterministic code selects skills, executes them, and verifies the result.
    executes the selected skill. The default `DefaultSkillRunner` runs trusted
    built-ins in-process against a `MockSkillContext` and routes any other skill
    (e.g. a freshly generated one) through the restricted `SandboxSkillRunner`
-   (**dry-run / mock by default**); a live Mineflayer runner is a future
-   implementation of the same interface.
+   (**dry-run / mock by default**). The same loop drives a real bot when handed a
+   [`LiveSkillRunner`](src/live/liveRunner.ts) + a live context factory (see
+   [Live execution](#live-execution-mineflayer)); the execution backend is the
+   only thing that changes.
 5. If **no adequate skill** exists, the subgoal is flagged
    *skill-generation-needed*. The loop generates one **only** when
    `ENABLE_SKILL_GENERATION=true` **and** a generator is supplied; the candidate
@@ -263,6 +269,57 @@ LLM writes a proposal; **deterministic code decides whether it ever runs**.
 Generation stays **off by default**. Even on, nothing acts in a live world — the
 sandbox runs against the in-memory mock world.
 
+## Live execution (Mineflayer)
+
+Behind `ENABLE_LIVE_EXECUTION=true`, the agent drives a real
+[Mineflayer](https://github.com/PrismarineJS/mineflayer) bot. The live backend
+lives in [`src/live/`](src/live/) and is the production counterpart to the mock
+context — same Safe Skill API, same protection guarantees, real world.
+
+- **Typed bot boundary.** [`botTypes.ts`](src/live/botTypes.ts) defines a small
+  `BotAdapter` — the *only* surface the executor uses. Nothing above it ever
+  touches a raw Mineflayer `bot`, and the LLM cannot issue arbitrary Mineflayer
+  calls: it proposes code against `SkillContext`, which is implemented in terms
+  of these typed primitives. [`mineflayerAdapter.ts`](src/live/mineflayerAdapter.ts)
+  is the single module that imports Mineflayer (lazily, so the project builds and
+  tests fully offline); `mineflayer` + `mineflayer-pathfinder` are
+  **optionalDependencies**.
+- **Lifecycle.** [`LiveBot`](src/live/liveBot.ts) owns connect → spawn → ready →
+  disconnect, with a conservative, opt-in reconnect (`MC_RECONNECT_ATTEMPTS`).
+  `assertLiveExecutionEnabled` is the single chokepoint that refuses to connect
+  unless the flag is on.
+- **Safe pathing (no griefing).** [`configureSafeMovements`](src/live/movements.ts)
+  pins the pathfinder profile so it **never breaks or places blocks** to make a
+  path (`canDig=false`, no door-opening, no scaffolding, infinite dig cost). If a
+  target is unreachable without digging, navigation **fails** rather than
+  tunneling — it never breaks protected or uncertain terrain.
+- **Protection below the skill, live too.** [`LiveSkillContext`](src/live/liveContext.ts)
+  implements the full Safe API against the adapter and routes **every**
+  destructive action (`gatherBlock`/`placeBlock`/`clearArea`/`buildBlueprint`/
+  `craftItem`/`smeltItem`) through the `ProtectionService` before it touches the
+  world, failing closed when uncertain — identical to the mock. `gatherBlock`
+  filters candidates through the same natural-tree/base-adjacency safeguards, so
+  the live bot never dismantles a player build. Crafting verifies item counts
+  before and after and normalizes failures (`RECIPE_MISSING`/`CRAFTING_FAILED`).
+- **Same observations.** Live runs write `data/runs/<run_id>/observations.jsonl`
+  and `protection-events.jsonl` exactly like dry-runs.
+
+```bash
+# Use a DISPOSABLE test world. Connect and run a goal live:
+ENABLE_LIVE_EXECUTION=true \
+  MINECRAFT_HOST=localhost MINECRAFT_PORT=25565 MINECRAFT_USERNAME=AgentTest \
+  npm run bot -- "gather 16 oak logs"
+
+ENABLE_LIVE_EXECUTION=true npm run bot      # connect, report status, idle until Ctrl-C
+```
+
+Safe live-testing checklist: start `offline`-auth on a **local, disposable**
+world; define your base as a protected region first (`npm run protect:add`);
+leave `ALLOW_DESTRUCTIVE_PROTECTED_ACTIONS=false`; watch
+`data/runs/<run_id>/protection-events.jsonl`. Live integration tests
+([`tests/live-integration.test.ts`](tests/live-integration.test.ts)) are
+**skipped** unless `MC_TEST_HOST` is set, so the default suite stays mocked.
+
 ## Requirements
 
 - Node.js >= 20 (developed on Node 25)
@@ -282,6 +339,7 @@ cp .env.example .env   # then edit .env — never commit it
 npm run dev                            # config + safety status (health check)
 npm run goal -- "gather 16 oak logs"   # plan & dry-run a concrete goal
 npm run goal -- "build a small starter house"   # fuzzy goal
+ENABLE_LIVE_EXECUTION=true npm run bot -- "gather 16 oak logs"  # run live (disposable world!)
 npm run skills:list                    # list skills in the local library
 npm run skills:show <skill_id>         # show a skill artifact, verifier + history
 npm run skills:test <skill_id>         # run a skill's verifier/self-test + promotion
@@ -308,6 +366,8 @@ npm run build       # emit JS to dist/
 src/
   index.ts          # `npm run dev` entrypoint (boot + status)
   cli/              # argument parsing + command dispatch
+    index.ts              # goal/skills/runs/protect command dispatch
+    bot.ts                # `npm run bot` — connect a live bot + run a goal
   config/           # env-driven config loading + safety audit (zod)
   types/            # core shared types (the cross-layer contracts)
   schemas.ts        # zod validators for persisted/exchanged artifacts
@@ -358,6 +418,13 @@ src/
     types.ts              # the uniform Verifier interface + VerifierResult
     deterministic.ts      # inventory/block/region/house/no-violation verifiers
     fuzzy.ts              # LLM-rubric verifier (fails closed) + mock judge
+  live/             # live Mineflayer backend (behind ENABLE_LIVE_EXECUTION)
+    botTypes.ts           # typed BotAdapter boundary + inventory/conn conversions
+    movements.ts          # safe (no-dig, no-place) pathfinder movement profile
+    liveContext.ts        # LiveSkillContext: Safe API over a real bot, protection-gated
+    mineflayerAdapter.ts  # the ONLY Mineflayer import (lazy) + connect/spawn session
+    liveBot.ts            # connect/spawn/ready/disconnect/reconnect lifecycle manager
+    liveRunner.ts         # LiveSkillRunner (mode "live"): built-ins + sandboxed skills
 tests/              # node:test suites
 data/               # local-first state (git-ignored)
   skills/  runs/  logs/  world-cache/  config/

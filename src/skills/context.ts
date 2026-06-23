@@ -11,7 +11,8 @@
  * {@link import("../safety/protectionService.js").ProtectionService} BEFORE
  * touching the world, and fails closed when safety is uncertain. That guarantee
  * lives in the implementations (see {@link import("./mockContext.js")} and the
- * future live executor), not in the skill — a skill physically cannot opt out.
+ * live {@link import("../live/liveContext.js").LiveSkillContext}), not in the
+ * skill — a skill physically cannot opt out.
  */
 
 import type {
@@ -20,6 +21,7 @@ import type {
   InventorySummary,
   Position,
 } from "../types/index.js";
+import type { WorldView } from "../safety/protectionService.js";
 
 /** One block placement in a blueprint: put `blockName` at `position`. */
 export interface BlueprintBlock {
@@ -83,9 +85,9 @@ export type WaitCondition = () => boolean | Promise<boolean>;
 
 /**
  * The restricted, typed API a generated skill may call. Implemented by the
- * mock context (tests/dry-runs) and, in a later phase, by the live Mineflayer
- * executor. All methods are async because the live versions perform real,
- * time-consuming actions.
+ * mock context (tests/dry-runs) and by the live Mineflayer executor
+ * ({@link import("../live/liveContext.js").LiveSkillContext}). All methods are
+ * async because the live versions perform real, time-consuming actions.
  */
 export interface SkillContext {
   // --- perception (read-only) ---------------------------------------------
@@ -122,6 +124,17 @@ export interface SkillContext {
   waitFor(condition: WaitCondition, timeoutMs: number): Promise<void>;
   say(message: string): Promise<void>;
   logObservation(message: string): Promise<void>;
+}
+
+/**
+ * A {@link SkillContext} that also exposes a read-only {@link WorldView}, so the
+ * run loop can hand the post-action world to the verifier uniformly. Both the
+ * mock context (over a {@link import("./mockWorld.js").MockWorld}) and the live
+ * context (over the bot adapter) satisfy it; the loop is written against this
+ * type and never cares which backend it is driving.
+ */
+export interface ExecutionContext extends SkillContext {
+  readonly world: WorldView;
 }
 
 /**
