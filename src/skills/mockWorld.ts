@@ -80,6 +80,33 @@ export class MockWorld implements WorldView {
     return hits.slice(0, Math.max(0, limit)).map((h) => h.pos);
   }
 
+  /** Every (position, name) pair within an inclusive bounds. */
+  blocksInBounds(bounds: Bounds): Array<{ position: Position; name: string }> {
+    const { min, max } = bounds;
+    const lo = {
+      x: Math.min(min.x, max.x),
+      y: Math.min(min.y, max.y),
+      z: Math.min(min.z, max.z),
+    };
+    const hi = {
+      x: Math.max(min.x, max.x),
+      y: Math.max(min.y, max.y),
+      z: Math.max(min.z, max.z),
+    };
+    const out: Array<{ position: Position; name: string }> = [];
+    for (const [k, name] of this.blocks) {
+      const p = parseKey(k);
+      if (
+        p.x >= lo.x && p.x <= hi.x &&
+        p.y >= lo.y && p.y <= hi.y &&
+        p.z >= lo.z && p.z <= hi.z
+      ) {
+        out.push({ position: p, name });
+      }
+    }
+    return out;
+  }
+
   /** Aggregate block ids within an inclusive bounds. */
   scan(bounds: Bounds): {
     blocks: Record<string, number>;

@@ -48,6 +48,15 @@ test("skills:show requires a skill id", () => {
   }
 });
 
+test("skills:test requires a skill id", () => {
+  assert.ok(isParseError(parseArgs(["skills:test"])));
+  const ok = parseArgs(["skills:test", "gather_block"]);
+  assert.ok(!isParseError(ok) && ok.name === "skills:test");
+  if (!isParseError(ok) && ok.name === "skills:test") {
+    assert.equal(ok.skillId, "gather_block");
+  }
+});
+
 test("unknown command is a parse error", () => {
   assert.ok(isParseError(parseArgs(["frobnicate"])));
 });

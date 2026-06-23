@@ -8,11 +8,14 @@ The system controls a Minecraft account through a [Mineflayer](https://github.co
 bot. It is designed to handle both **concrete** commands (`gather 64 oak logs`)
 and **fuzzy/abstract** ones (`build a small starter house`).
 
-> **Status:** Phase 1 — foundation only. This phase ships the project
-> scaffold, configuration, core types, storage, logging, a CLI shell, and the
-> safety baseline. The Mineflayer executor, LLM planner, skill generator, and
-> verifier backends arrive in later phases. **Nothing here connects to a live
-> server or runs LLM-authored code yet.**
+> **Status:** foundation + safe skill/verification layers. Shipped so far: the
+> project scaffold, config, core types, storage, logging, the CLI, the safety
+> baseline, the Safe Skill API with anti-griefing protection, the skill library,
+> structured observations, error normalization, the verifier subsystem
+> (deterministic + fail-closed fuzzy), skill-promotion rules, and seven approved
+> built-in skills. Still to come: the live Mineflayer executor, the LLM planner,
+> the LLM skill generator/repair loop, and true VM sandbox isolation. **Nothing
+> here connects to a live server or runs LLM-authored code yet.**
 
 ## Core architectural principle
 
@@ -97,12 +100,14 @@ tries to smuggle those in (mapped to the `UNSAFE_CODE` error); true VM isolation
 lands in a later phase.
 
 - **Protection is below the skill.** Every `SkillContext` method that can break,
-  replace, or place blocks (`gatherBlock`, `placeBlock`, `buildBlueprint`, and
-  any replace) routes through the `ProtectionService` *before* mutating the
-  world and **fails closed** when safety is uncertain. `gatherBlock` filters
-  candidates and only takes safe natural trees; `buildBlueprint` refuses to
-  clear protected blocks (and reports the skipped positions) unless the two-key
-  override is active for that run. A skill physically cannot opt out.
+  replace, or place blocks (`gatherBlock`, `clearArea`, `placeBlock`,
+  `buildBlueprint`, and any replace) routes through the `ProtectionService`
+  *before* mutating the world and **fails closed** when safety is uncertain.
+  `gatherBlock` filters candidates and only takes safe natural trees;
+  `clearArea` skips protected blocks/regions and reports the skipped positions;
+  `buildBlueprint` refuses to clear protected blocks (and reports the skipped
+  positions) unless the two-key override is active for that run. A skill
+  physically cannot opt out.
 - **Versioned skill artifacts.** Each skill is a rich artifact (goal schema,
   preconditions, required items/tools, implementation, examples, success
   verifier, failure history, embedding placeholder, version, and a
@@ -124,8 +129,40 @@ lands in a later phase.
   so skills run end-to-end — protection checks and all — without a server.
 
 ```bash
-npm run skills:list                    # list library skills
-npm run skills:show <skill_id>         # full artifact + implementation + versions
+npm run skills:list                    # list library skills (status/version)
+npm run skills:show <skill_id>         # artifact + verifier + failure history + impl
+npm run skills:test <skill_id>         # run the verifier/self-test + promotion check
+```
+
+## Verification, promotion & built-in skills
+
+A skill earns trust by **proving** it worked — and proving it did so without
+griefing. That is the job of the [verifier subsystem](src/verify/) and the
+[promotion rules](src/skills/promotion.ts).
+
+- **Deterministic verifiers** are machine-checkable predicates over structured
+  evidence: `verifyInventoryCount`, `verifyBlockPlaced`, `verifyReachedRegion`,
+  `verifyBasicHouse` (walks the cuboid for walls/roof/door/interior/light/
+  utility), and `verifyNoProtectionViolations` — the gate that fails if the
+  attempt touched any protected region/block.
+- **Fuzzy verifiers** judge abstract goals ("a starter house") by combining a
+  structured world scan with an LLM rubric. They **never rely on the LLM
+  alone** (a deterministic check is ANDed in), **fail closed** when the LLM
+  output is malformed, and validate that output against a zod schema. A
+  server-free `makeMockJudge` exercises the whole path in tests.
+- **Promotion** moves a skill `draft → testing → approved`, one stage per clean
+  pass. Promotion is **blocked** if verification fails *or* any protection
+  violation occurred during the attempt, and a skill that **repeatedly** attempts
+  protected actions is quarantined as `unsafe` (no longer auto-runnable).
+- **Built-in skills.** Seven approved, hand-written skills ship as the worked
+  examples a generated skill is modeled on, and call **only** the Safe Skill
+  API: `gather_block`, `craft_item`, `navigate_to`, `place_block_line`,
+  `build_simple_box_house`, `verify_inventory_count`, `verify_basic_house`. Each
+  carries a server-free self-test that `npm run skills:test <id>` runs.
+
+```bash
+npm run skills:test build_simple_box_house   # build a house, verify it, check promotion
+npm run skills:test gather_block             # gather wild logs and verify the inventory
 ```
 
 ## Requirements
@@ -148,7 +185,8 @@ npm run dev                            # config + safety status (health check)
 npm run goal -- "gather 16 oak logs"   # plan & dry-run a concrete goal
 npm run goal -- "build a small starter house"   # fuzzy goal
 npm run skills:list                    # list skills in the local library
-npm run skills:show <skill_id>         # show a skill artifact + version history
+npm run skills:show <skill_id>         # show a skill artifact, verifier + history
+npm run skills:test <skill_id>         # run a skill's verifier/self-test + promotion
 npm run runs:show <run_id>             # show a persisted run record
 
 npm run protect:list                   # list protected regions (anti-griefing)
@@ -194,6 +232,12 @@ src/
     observations.ts       # structured observation logging
     errors.ts             # NormalizedError codes + normalizeError + hints
     sandbox.ts            # static unsafe-code screen (UNSAFE_CODE gate)
+    promotion.ts          # draft→testing→approved rules + unsafe quarantine
+    builtins/             # 7 approved built-in skills + their self-tests
+  verify/           # self-verification: did the skill/goal actually succeed?
+    types.ts              # the uniform Verifier interface + VerifierResult
+    deterministic.ts      # inventory/block/region/house/no-violation verifiers
+    fuzzy.ts              # LLM-rubric verifier (fails closed) + mock judge
 tests/              # node:test suites
 data/               # local-first state (git-ignored)
   skills/  runs/  logs/  world-cache/  config/

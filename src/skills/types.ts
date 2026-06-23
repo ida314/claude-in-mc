@@ -13,8 +13,17 @@
 
 import type { NormalizedErrorCode } from "./errors.js";
 
-/** Lifecycle state of a skill. */
-export type SkillLifecycleStatus = "draft" | "testing" | "approved" | "deprecated";
+/**
+ * Lifecycle state of a skill. The happy path is draft → testing → approved.
+ * `deprecated` retires a superseded skill; `unsafe` quarantines a skill that
+ * repeatedly attempted protected actions — neither is auto-runnable.
+ */
+export type SkillLifecycleStatus =
+  | "draft"
+  | "testing"
+  | "approved"
+  | "deprecated"
+  | "unsafe";
 
 /**
  * A lightweight description of the goal a skill satisfies. A real JSON Schema

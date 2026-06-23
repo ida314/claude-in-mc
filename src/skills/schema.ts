@@ -15,6 +15,7 @@ export const SkillLifecycleStatusSchema = z.enum([
   "testing",
   "approved",
   "deprecated",
+  "unsafe",
 ]);
 
 export const SkillGoalSchemaSchema = z.object({

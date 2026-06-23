@@ -11,6 +11,7 @@ export type Command =
   | { name: "goal"; text: string }
   | { name: "skills:list" }
   | { name: "skills:show"; skillId: string }
+  | { name: "skills:test"; skillId: string }
   | { name: "runs:show"; runId: string }
   | { name: "protect:add"; region: ProtectedRegion }
   | { name: "protect:list" }
@@ -98,6 +99,12 @@ export function parseArgs(argv: string[]): Command | ParseError {
       return { name: "skills:show", skillId };
     }
 
+    case "skills:test": {
+      const skillId = rest[0]?.trim();
+      if (!skillId) return { error: "skills:test requires a <skill_id>" };
+      return { name: "skills:test", skillId };
+    }
+
     case "runs:show": {
       const runId = rest[0]?.trim();
       if (!runId) return { error: "runs:show requires a <run_id>" };
@@ -163,8 +170,9 @@ export const HELP_TEXT = `claude-in-mc — local-first Minecraft agent framework
 Usage:
   npm run dev                         Show config + safety status (health check)
   npm run goal -- "<goal text>"       Plan & dry-run a goal
-  npm run skills:list                 List skills in the local library
-  npm run skills:show <skill_id>      Show a skill artifact + version history
+  npm run skills:list                 List skills in the local library (status/version)
+  npm run skills:show <skill_id>      Show a skill artifact, verifier + failure history
+  npm run skills:test <skill_id>      Run a skill's verifier/self-test + promotion check
   npm run runs:show <run_id>          Show a persisted run record
 
 Protection (anti-griefing):

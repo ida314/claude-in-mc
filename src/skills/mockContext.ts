@@ -33,6 +33,7 @@ import { MockWorld } from "./mockWorld.js";
 import type {
   Blueprint,
   BuildResult,
+  ClearResult,
   GatherResult,
   ScanResult,
   SkillContext,
@@ -250,6 +251,31 @@ export class MockSkillContext implements SkillContext {
       `gathered ${result.gathered}, skipped ${skipped.length}`,
     );
     return result;
+  }
+
+  async clearArea(bounds: Bounds): Promise<ClearResult> {
+    const cleared: Position[] = [];
+    const skipped: SkippedBlock[] = [];
+
+    for (const { position, name } of this.world.blocksInBounds(bounds)) {
+      const decision = this.protection.canBreakBlock(
+        { name, position },
+        this.actionCtx("clearArea"),
+      );
+      if (!decision.allowed) {
+        // Skip protected blocks; leave them standing and report them.
+        skipped.push({ position, blockName: name, reason: decision.reason });
+        continue;
+      }
+      this.world.removeBlock(position);
+      cleared.push(position);
+    }
+
+    this.record(
+      "clearArea",
+      `cleared ${cleared.length}, skipped ${skipped.length} protected`,
+    );
+    return { cleared, skipped };
   }
 
   async craftItem(itemName: string, count: number): Promise<void> {

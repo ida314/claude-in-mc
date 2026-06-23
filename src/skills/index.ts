@@ -10,6 +10,7 @@ export type {
   Blueprint,
   BlueprintBlock,
   BuildResult,
+  ClearResult,
   GatherResult,
   ScanResult,
   SkippedBlock,
@@ -61,3 +62,22 @@ export {
   UNSAFE_PATTERNS,
   type UnsafeScanResult,
 } from "./sandbox.js";
+
+export {
+  evaluatePromotion,
+  applyPromotion,
+  countViolations,
+  countProtectionFailures,
+  UNSAFE_PROTECTION_ATTEMPT_THRESHOLD,
+  type PromotionEvidence,
+  type PromotionDecision,
+} from "./promotion.js";
+
+export {
+  BUILTIN_SKILLS,
+  BUILTIN_SELF_TESTS,
+  builtinById,
+  runSelfTest,
+  type SelfTest,
+  type SelfTestResult,
+} from "./builtins/index.js";

@@ -13,6 +13,13 @@ import { runGoal } from "../agent/runner.js";
 import { getRun, getRunEvents } from "../agent/store.js";
 import { SkillStorage } from "../skills/storage.js";
 import {
+  BUILTIN_SKILLS,
+  builtinById,
+  runSelfTest,
+} from "../skills/builtins/index.js";
+import { scanForUnsafeCode } from "../skills/sandbox.js";
+import type { SkillArtifact, SkillArtifactMeta } from "../skills/types.js";
+import {
   addRegion,
   importRegionConfig,
   loadRegionConfig,
@@ -69,36 +76,134 @@ function cmdGoal(text: string): void {
   console.log(`Record: ${DATA_DIRS.runs}/${run.id}.json`);
 }
 
+/**
+ * Merge on-disk skills with the in-code built-ins (disk wins on id collision),
+ * tagging each so the source is visible.
+ */
+function mergedSkillList(storage: SkillStorage): Array<{ meta: SkillArtifactMeta; builtin: boolean }> {
+  const onDisk = storage.list();
+  const diskIds = new Set(onDisk.map((s) => s.id));
+  const out: Array<{ meta: SkillArtifactMeta; builtin: boolean }> = onDisk.map((meta) => ({
+    meta,
+    builtin: false,
+  }));
+  for (const s of BUILTIN_SKILLS) {
+    if (diskIds.has(s.id)) continue;
+    const { implementation: _impl, ...meta } = s;
+    out.push({ meta, builtin: true });
+  }
+  return out.sort((a, b) => a.meta.name.localeCompare(b.meta.name));
+}
+
+/** Resolve a skill by id: on-disk first, then the in-code built-ins. */
+function resolveSkill(storage: SkillStorage, id: string): { skill: SkillArtifact; builtin: boolean } | null {
+  const onDisk = storage.load(id);
+  if (onDisk) return { skill: onDisk, builtin: false };
+  const builtin = builtinById(id);
+  return builtin ? { skill: builtin, builtin: true } : null;
+}
+
 function cmdSkillsList(): void {
   ensureDataDirs();
-  const skills = new SkillStorage().list();
-  if (skills.length === 0) {
+  const entries = mergedSkillList(new SkillStorage());
+  if (entries.length === 0) {
     console.log("No skills in the library yet. (data/skills is empty.)");
     return;
   }
-  console.log(`Skills (${skills.length}):`);
-  for (const s of skills) {
-    const fails = s.failureHistory.length;
+  console.log(`Skills (${entries.length}):`);
+  for (const { meta, builtin } of entries) {
+    const fails = meta.failureHistory.length;
+    const tag = builtin ? " (built-in)" : "";
     console.log(
-      `  ${s.id}  [${s.status} v${s.version}]  failures=${fails}  — ${s.description}`,
+      `  ${meta.id}  [${meta.status} v${meta.version}]  failures=${fails}${tag}  — ${meta.description}`,
     );
   }
 }
 
 function cmdSkillsShow(skillId: string): void {
   const storage = new SkillStorage();
-  const skill = storage.load(skillId);
-  if (!skill) {
+  const resolved = resolveSkill(storage, skillId);
+  if (!resolved) {
     console.error(`No skill found with id: ${skillId}`);
     process.exitCode = 1;
     return;
   }
+  const { skill, builtin } = resolved;
   const { implementation, ...meta } = skill;
+  console.log(`${skill.id}  [${skill.status} v${skill.version}]${builtin ? "  (built-in)" : ""}`);
+  console.log(`${skill.description}\n`);
+
+  console.log("Verifier:");
+  console.log(`  ${skill.successVerifier}`);
+
+  console.log("\nPreconditions:");
+  for (const p of skill.preconditions.length ? skill.preconditions : ["(none)"]) {
+    console.log(`  - ${p}`);
+  }
+
+  console.log(`\nFailure history (${skill.failureHistory.length}):`);
+  if (skill.failureHistory.length === 0) {
+    console.log("  (none)");
+  } else {
+    for (const f of skill.failureHistory) {
+      console.log(`  - [v${f.version}] ${f.code}: ${f.message} (${new Date(f.timestamp).toISOString()})`);
+    }
+  }
+
+  const versions = builtin ? [] : storage.listVersions(skillId);
+  console.log(`\nVersions: ${versions.length ? versions.map((v) => `v${v}`).join(", ") : builtin ? "(built-in, in-code)" : "(none)"}`);
+
+  console.log("\nMetadata:");
   console.log(JSON.stringify(meta, null, 2));
-  const versions = storage.listVersions(skillId);
-  console.log(`\nVersions: ${versions.length ? versions.map((v) => `v${v}`).join(", ") : "(none)"}`);
   console.log(`\nimplementation.ts (${implementation.split("\n").length} lines):\n`);
   console.log(implementation);
+}
+
+async function cmdSkillsTest(skillId: string): Promise<void> {
+  const storage = new SkillStorage();
+  const resolved = resolveSkill(storage, skillId);
+  if (!resolved) {
+    console.error(`No skill found with id: ${skillId}`);
+    process.exitCode = 1;
+    return;
+  }
+  const { skill } = resolved;
+  console.log(`Testing ${skill.id} [${skill.status} v${skill.version}]`);
+
+  // Always run the static unsafe-code screen — it needs no execution.
+  const scan = scanForUnsafeCode(skill.implementation);
+  console.log(`  unsafe-code screen: ${scan.safe ? "PASS" : "FAIL"}`);
+  if (!scan.safe) {
+    for (const v of scan.violations) console.log(`    - ${v}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  const test = runSelfTest(skillId);
+  if (!test) {
+    console.log(
+      "  no executable self-test registered. Live execution / sandboxed run of\n" +
+        "  arbitrary stored skills arrives with the Mineflayer executor; for now\n" +
+        "  static validation + the declared verifier above are the available checks.",
+    );
+    return;
+  }
+
+  const result = await test;
+  const v = result.verification;
+  console.log(`  verifier: ${v.success ? "PASS" : "FAIL"} (score ${v.score.toFixed(2)}${v.usedLlm ? ", used LLM" : ""})`);
+  for (const r of v.reasons) console.log(`    · ${r}`);
+  if (v.missingRequirements.length) {
+    console.log(`  missing: ${v.missingRequirements.join("; ")}`);
+  }
+  console.log(`  protection events: ${result.protectionEvents.length}`);
+
+  const p = result.promotion;
+  const verb = p.markedUnsafe ? "MARKED UNSAFE" : p.promoted ? "PROMOTABLE" : "BLOCKED";
+  console.log(`  promotion (from draft): ${verb} -> ${p.to}`);
+  for (const r of p.reasons) console.log(`    · ${r}`);
+
+  if (!v.success || p.markedUnsafe) process.exitCode = 1;
 }
 
 function cmdRunsShow(runId: string): void {
@@ -196,7 +301,7 @@ function cmdProtectImport(file: string, mode: "merge" | "replace"): void {
   );
 }
 
-export function dispatch(command: Command): void {
+export async function dispatch(command: Command): Promise<void> {
   switch (command.name) {
     case "help":
       console.log(HELP_TEXT);
@@ -212,6 +317,9 @@ export function dispatch(command: Command): void {
       return;
     case "skills:show":
       cmdSkillsShow(command.skillId);
+      return;
+    case "skills:test":
+      await cmdSkillsTest(command.skillId);
       return;
     case "runs:show":
       cmdRunsShow(command.runId);
@@ -234,7 +342,7 @@ export function dispatch(command: Command): void {
   }
 }
 
-export function main(argv: string[]): void {
+export async function main(argv: string[]): Promise<void> {
   const parsed = parseArgs(argv);
   if (isParseError(parsed)) {
     console.error(`Error: ${parsed.error}\n`);
@@ -242,8 +350,8 @@ export function main(argv: string[]): void {
     process.exitCode = 2;
     return;
   }
-  dispatch(parsed);
+  await dispatch(parsed);
 }
 
 // Run when invoked directly (tsx src/cli/index.ts ...).
-main(process.argv.slice(2));
+void main(process.argv.slice(2));

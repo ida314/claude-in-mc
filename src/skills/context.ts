@@ -61,6 +61,14 @@ export interface BuildResult {
   skippedProtected: SkippedBlock[];
 }
 
+/** Result of {@link SkillContext.clearArea}. */
+export interface ClearResult {
+  /** Positions that were broken/cleared. */
+  cleared: Position[];
+  /** Protected blocks the clear refused to break (left intact), with reasons. */
+  skipped: SkippedBlock[];
+}
+
 /** Result of {@link SkillContext.scanArea}: aggregated counts within bounds. */
 export interface ScanResult {
   bounds: Bounds;
@@ -98,6 +106,12 @@ export interface SkillContext {
 
   // --- world mutation (ALWAYS protection-checked, fail-closed) -------------
   gatherBlock(blockName: string, count: number): Promise<GatherResult>;
+  /**
+   * Break every block within `bounds`, EXCEPT protected ones. Terrain-clearing
+   * must skip protected blocks/regions and report the skipped positions; it
+   * fails closed on uncertainty exactly like the other destructive methods.
+   */
+  clearArea(bounds: Bounds): Promise<ClearResult>;
   craftItem(itemName: string, count: number): Promise<void>;
   smeltItem(itemName: string, count: number): Promise<void>;
   equipBestTool(blockName: string): Promise<void>;
