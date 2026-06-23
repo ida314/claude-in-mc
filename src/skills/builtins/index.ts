@@ -25,6 +25,7 @@ import {
   type Verifier,
   type VerifierResult,
 } from "../../verify/index.js";
+import type { SkillEntry } from "../context.js";
 import { MockSkillContext } from "../mockContext.js";
 import { MockWorld } from "../mockWorld.js";
 import {
@@ -173,6 +174,28 @@ const BY_ID = new Map(BUILTIN_SKILLS.map((s) => [s.id, s]));
 /** Look up a built-in skill by id. */
 export function builtinById(id: string): SkillArtifact | undefined {
   return BY_ID.get(id);
+}
+
+/**
+ * The executable function behind each built-in, keyed by skill id. This is how
+ * the (mock) skill runner invokes a selected built-in in-process during a
+ * dry-run: it calls the real {@link SkillEntry} against a {@link MockSkillContext}
+ * rather than evaluating the stored source string (which would need a sandbox /
+ * the live executor). Keep this in sync with {@link BUILTIN_SKILLS}.
+ */
+export const BUILTIN_IMPL_BY_ID: Readonly<Record<string, SkillEntry>> = {
+  gather_block: gatherBlockSkill as SkillEntry,
+  craft_item: craftItemSkill as SkillEntry,
+  navigate_to: navigateToSkill as SkillEntry,
+  place_block_line: placeBlockLineSkill as SkillEntry,
+  build_simple_box_house: buildSimpleBoxHouseSkill as SkillEntry,
+  verify_inventory_count: verifyInventoryCountSkill as SkillEntry,
+  verify_basic_house: verifyBasicHouseSkill as SkillEntry,
+};
+
+/** Look up the executable function for a built-in skill id. */
+export function builtinImpl(id: string): SkillEntry | undefined {
+  return BUILTIN_IMPL_BY_ID[id];
 }
 
 // --- self-tests ------------------------------------------------------------

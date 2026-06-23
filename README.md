@@ -8,14 +8,17 @@ The system controls a Minecraft account through a [Mineflayer](https://github.co
 bot. It is designed to handle both **concrete** commands (`gather 64 oak logs`)
 and **fuzzy/abstract** ones (`build a small starter house`).
 
-> **Status:** foundation + safe skill/verification layers. Shipped so far: the
-> project scaffold, config, core types, storage, logging, the CLI, the safety
-> baseline, the Safe Skill API with anti-griefing protection, the skill library,
-> structured observations, error normalization, the verifier subsystem
-> (deterministic + fail-closed fuzzy), skill-promotion rules, and seven approved
-> built-in skills. Still to come: the live Mineflayer executor, the LLM planner,
-> the LLM skill generator/repair loop, and true VM sandbox isolation. **Nothing
-> here connects to a live server or runs LLM-authored code yet.**
+> **Status:** foundation + safe skill/verification layers + the planning layer
+> and Voyager-like run loop. Shipped so far: the project scaffold, config, core
+> types, storage, logging, the CLI, the safety baseline, the Safe Skill API with
+> anti-griefing protection, the skill library, structured observations, error
+> normalization, the verifier subsystem (deterministic + fail-closed fuzzy),
+> skill-promotion rules, seven approved built-in skills, a provider-agnostic LLM
+> client, a strict-JSON planner (LLM + deterministic mock), a ranked skill
+> selector, and the agent run loop with rich run records. Still to come: the live
+> Mineflayer executor, the LLM skill generator/repair loop, real embedding-based
+> retrieval, and true VM sandbox isolation. **Nothing here connects to a live
+> server or runs LLM-authored code yet — goals dry-run with mock execution.**
 
 ## Core architectural principle
 
@@ -165,6 +168,55 @@ npm run skills:test build_simple_box_house   # build a house, verify it, check p
 npm run skills:test gather_block             # gather wild logs and verify the inventory
 ```
 
+## Planning & the agent run loop
+
+A goal flows through a Voyager-like loop. The LLM (when used) **only plans** —
+deterministic code selects skills, executes them, and verifies the result.
+
+1. **Planner** ([`src/planner/`](src/planner/)) decomposes the goal into a
+   strict, schema-validated [`Plan`](src/planner/types.ts): typed subgoals
+   (`gather|craft|smelt|navigate|build|explore|verify|custom`) each with
+   `success_criteria` + an optional `preferred_skill`, plus a
+   `deterministic|fuzzy|hybrid` verification strategy. Every model response is
+   validated and **fails closed** on malformed JSON. Two planners ship: an
+   [LLM planner](src/planner/llmPlanner.ts) over any OpenAI-compatible endpoint
+   (local or cloud) and a deterministic [mock planner](src/planner/mockPlanner.ts)
+   used for offline runs and tests.
+2. **LLM client** ([`src/llm/`](src/llm/)) is provider-agnostic: an
+   [OpenAI-compatible HTTP client](src/llm/openai.ts) (no SDK, empty API key OK
+   for local servers) and a scripted [`MockLlmClient`](src/llm/mock.ts) so the
+   whole pipeline runs with **no network and no credentials**.
+3. **Skill selector** ([`src/skills/selector.ts`](src/skills/selector.ts)) ranks
+   the library's **approved** skills by exact id/name match, the planner's
+   preferred-skill hint, keyword overlap (name/description/tags/goal-schema/
+   examples), and an optional [embedding](src/skills/embeddings.ts) similarity.
+   Embeddings are **optional and pluggable** — selection is fully functional
+   without them.
+4. **Skill runner** ([`src/agent/skillRunner.ts`](src/agent/skillRunner.ts))
+   executes the selected skill. The default `MockSkillRunner` runs built-ins
+   in-process against a `MockSkillContext` (**dry-run / mock by default**); a live
+   Mineflayer runner is a future implementation of the same interface.
+5. If **no adequate skill** exists, the subgoal is flagged
+   *skill-generation-needed* — the loop does **not** generate one unless
+   `ENABLE_SKILL_GENERATION=true` (the generator itself lands in a later run).
+6. **Verifier** checks each subgoal against its criteria, ANDed with a
+   no-protection-violations gate — a subgoal that touched a protected region/block
+   **fails verification**. On failure the
+   [error analyzer](src/agent/errorAnalyzer.ts) summarizes the cause (bad pathing,
+   missing item, incorrect recipe, unreachable target, timeout, fuzzy-goal
+   failure, unsafe-code attempt, protected-region violation, …).
+7. The loop repeats per subgoal up to the attempt cap, until the step budget is
+   reached, then stores a rich [`AgentRunRecord`](src/agent/runRecord.ts):
+   `run_id`, `user_goal`, `plan`, selected skills, generated-skills placeholder,
+   per-subgoal attempts (with verifier output + normalized error + analysis),
+   observations, protection events, final result, and verifier output.
+
+```bash
+npm run goal -- "gather 16 oak logs"            # concrete: gather → verify
+npm run goal -- "build a small starter house near spawn"  # fuzzy: gather → build → verify
+npm run runs:show <run_id>                      # inspect the stored run record
+```
+
 ## Requirements
 
 - Node.js >= 20 (developed on Node 25)
@@ -215,7 +267,21 @@ src/
   schemas.ts        # zod validators for persisted/exchanged artifacts
   logger/           # leveled logger with optional JSONL sink
   storage/          # data-dir layout + append-only JSONL store
-  agent/            # goal parsing, mock planner/runner, library/run reads
+  llm/              # provider-agnostic LLM client (OpenAI-compatible + mock)
+    types.ts              # LlmClient interface + ChatRequest/Response + LlmError
+    openai.ts             # OpenAI-compatible HTTP client (fetch, no SDK)
+    mock.ts               # scripted MockLlmClient (no network/credentials)
+  planner/          # goal -> strict, validated Plan
+    schema.ts             # strict plan JSON schema + fail-closed parsePlan
+    llmPlanner.ts         # LLM-backed planner (fails closed on bad output)
+    mockPlanner.ts        # deterministic decomposition for offline runs/tests
+  agent/            # goal parsing + the Voyager-like run loop
+    goalParser.ts         # concrete vs fuzzy classification + target extraction
+    loop.ts               # plan -> select -> run -> observe -> verify -> record
+    skillRunner.ts        # SkillRunner interface + MockSkillRunner (built-ins)
+    errorAnalyzer.ts      # normalized error -> loop failure categories
+    runRecord.ts          # rich AgentRunRecord model + zod schema + IO
+    runner.ts  store.ts   # legacy Phase-1 runner + library/run reads
   safety/           # anti-griefing: ProtectionService, regions, block rules
     protectionService.ts  # canBreakBlock/canPlaceBlock + harvest filtering
     regions.ts            # protected-region model + config persistence
@@ -233,7 +299,9 @@ src/
     errors.ts             # NormalizedError codes + normalizeError + hints
     sandbox.ts            # static unsafe-code screen (UNSAFE_CODE gate)
     promotion.ts          # draft→testing→approved rules + unsafe quarantine
-    builtins/             # 7 approved built-in skills + their self-tests
+    selector.ts           # ranked skill retrieval (exact/keyword/tag/embedding)
+    embeddings.ts         # optional, pluggable embedding provider interface
+    builtins/             # 7 approved built-in skills + self-tests + impl registry
   verify/           # self-verification: did the skill/goal actually succeed?
     types.ts              # the uniform Verifier interface + VerifierResult
     deterministic.ts      # inventory/block/region/house/no-violation verifiers

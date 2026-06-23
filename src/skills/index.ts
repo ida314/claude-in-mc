@@ -76,8 +76,24 @@ export {
 export {
   BUILTIN_SKILLS,
   BUILTIN_SELF_TESTS,
+  BUILTIN_IMPL_BY_ID,
   builtinById,
+  builtinImpl,
   runSelfTest,
   type SelfTest,
   type SelfTestResult,
 } from "./builtins/index.js";
+
+export {
+  selectSkills,
+  selectBestSkill,
+  tokenize,
+  type SkillCandidate,
+  type SelectOptions,
+} from "./selector.js";
+
+export {
+  cosineSimilarity,
+  NullEmbeddingProvider,
+  type EmbeddingProvider,
+} from "./embeddings.js";

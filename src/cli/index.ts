@@ -9,7 +9,8 @@
 import { loadConfig, auditSafety } from "../config/index.js";
 import { createLogger } from "../logger/index.js";
 import { DATA_DIRS, ensureDataDirs } from "../storage/paths.js";
-import { runGoal } from "../agent/runner.js";
+import { runAgentGoal } from "../agent/loop.js";
+import { loadRunRecord } from "../agent/runRecord.js";
 import { getRun, getRunEvents } from "../agent/store.js";
 import { SkillStorage } from "../skills/storage.js";
 import {
@@ -65,15 +66,26 @@ function printStatus(): void {
   }
 }
 
-function cmdGoal(text: string): void {
+async function cmdGoal(text: string): Promise<void> {
   const cfg = loadConfig();
   const logger = createLogger({ level: cfg.logLevel, scope: "agent" });
-  const run = runGoal({ goalText: text, config: cfg, logger });
-  // Human summary to stdout.
+  if (!cfg.features.liveExecution) {
+    logger.info("ENABLE_LIVE_EXECUTION=false — mock/dry-run: planning + mock skill execution only.");
+  }
+  const run = await runAgentGoal({ goalText: text, config: cfg, logger });
+
+  const fr = run.finalResult;
+  const genNeeded = run.attempts.filter((a) => a.skillGenerationNeeded).length;
   console.log(
-    `\nRun ${run.id}: ${run.status} (${run.goal.kind} goal, ${run.plan?.subgoals.length ?? 0} subgoals)`,
+    `\nRun ${run.runId}: ${run.status} (${run.goalKind} goal via ${run.planner}, ${run.mode} execution)`,
   );
-  console.log(`Record: ${DATA_DIRS.runs}/${run.id}.json`);
+  console.log(`  subgoals: ${fr.subgoalsSucceeded}/${fr.subgoalsTotal} verified — ${fr.reason}`);
+  console.log(`  selected skills: ${run.selectedSkills.length ? run.selectedSkills.join(", ") : "(none)"}`);
+  if (genNeeded > 0) {
+    console.log(`  skill generation needed for ${genNeeded} subgoal(s) (ENABLE_SKILL_GENERATION=${cfg.features.skillGeneration}).`);
+  }
+  console.log(`  observations: ${run.observations.length}, protection events: ${run.protectionEvents.length}`);
+  console.log(`Record: ${DATA_DIRS.runs}/${run.runId}.json  (npm run runs:show ${run.runId})`);
 }
 
 /**
@@ -207,6 +219,12 @@ async function cmdSkillsTest(skillId: string): Promise<void> {
 }
 
 function cmdRunsShow(runId: string): void {
+  // Prefer the rich Run-5 record; fall back to the legacy Phase-1 run record.
+  const record = loadRunRecord(runId);
+  if (record) {
+    console.log(JSON.stringify(record, null, 2));
+    return;
+  }
   const run = getRun(runId);
   if (!run) {
     console.error(`No run found with id: ${runId}`);
@@ -310,7 +328,7 @@ export async function dispatch(command: Command): Promise<void> {
       printStatus();
       return;
     case "goal":
-      cmdGoal(command.text);
+      await cmdGoal(command.text);
       return;
     case "skills:list":
       cmdSkillsList();
