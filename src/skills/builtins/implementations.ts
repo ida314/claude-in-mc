@@ -11,6 +11,12 @@
 
 import type { Bounds, Position } from "../../types/index.js";
 import type { SkillContext } from "../context.js";
+import {
+  boxHouseBlueprint,
+  blueprintBounds,
+  estimateMaterials,
+  toBlueprint,
+} from "../../build/blueprint.js";
 
 type Params = Record<string, unknown>;
 
@@ -74,58 +80,31 @@ export async function placeBlockLineSkill(ctx: SkillContext, params: Params) {
 
 /**
  * build_simple_box_house — build a small enclosed house (floor, walls, roof, a
- * doorway with a door, a light, and a utility block) via one protected blueprint.
+ * doorway with a door, a light, and a utility block) from a declarative
+ * {@link BlueprintSpec}, applied via the one protection-gated buildBlueprint API.
  */
 export async function buildSimpleBoxHouseSkill(ctx: SkillContext, params: Params) {
   const origin = (params.origin as Position) ?? { x: 0, y: 64, z: 0 };
-  const width = Math.max(3, Number(params.width ?? 5));
-  const depth = Math.max(3, Number(params.depth ?? 5));
-  const height = Math.max(3, Number(params.height ?? 3));
-  const wall = String(params.wallBlock ?? "oak_planks");
-  const floor = String(params.floorBlock ?? wall);
-  const roof = String(params.roofBlock ?? wall);
-  const door = String(params.doorBlock ?? "oak_door");
-  const light = String(params.lightBlock ?? "torch");
-  const utility = String(params.utilityBlock ?? "crafting_table");
+  const spec = boxHouseBlueprint({
+    origin,
+    width: Math.max(3, Number(params.width ?? 5)),
+    depth: Math.max(3, Number(params.depth ?? 5)),
+    height: Math.max(3, Number(params.height ?? 3)),
+    ...(params.wallBlock !== undefined ? { wallBlock: String(params.wallBlock) } : {}),
+    ...(params.floorBlock !== undefined ? { floorBlock: String(params.floorBlock) } : {}),
+    ...(params.roofBlock !== undefined ? { roofBlock: String(params.roofBlock) } : {}),
+    ...(params.doorBlock !== undefined ? { doorBlock: String(params.doorBlock) } : {}),
+    ...(params.lightBlock !== undefined ? { lightBlock: String(params.lightBlock) } : {}),
+    ...(params.utilityBlock !== undefined ? { utilityBlock: String(params.utilityBlock) } : {}),
+  });
 
-  const x0 = origin.x;
-  const y0 = origin.y;
-  const z0 = origin.z;
-  const x1 = x0 + width - 1;
-  const z1 = z0 + depth - 1;
-  const y1 = y0 + height - 1;
-  const doorX = x0 + ((width / 2) | 0);
-
-  const blocks: Array<{ position: Position; blockName: string }> = [];
-  // Floor and roof slabs over the footprint.
-  for (let x = x0; x <= x1; x++) {
-    for (let z = z0; z <= z1; z++) {
-      blocks.push({ position: { x, y: y0, z }, blockName: floor });
-      blocks.push({ position: { x, y: y1, z }, blockName: roof });
-    }
-  }
-  // Perimeter walls, leaving a 2-tall doorway gap on the front wall.
-  for (let y = y0 + 1; y < y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      for (let z = z0; z <= z1; z++) {
-        const perimeter = x === x0 || x === x1 || z === z0 || z === z1;
-        if (!perimeter) continue;
-        const isDoorway = x === doorX && z === z0 && (y === y0 + 1 || y === y0 + 2);
-        if (isDoorway) continue;
-        blocks.push({ position: { x, y, z }, blockName: wall });
-      }
-    }
-  }
-  // Door in the gap, a light and a utility block inside.
-  blocks.push({ position: { x: doorX, y: y0 + 1, z: z0 }, blockName: door });
-  blocks.push({ position: { x: x0 + 1, y: y0 + 1, z: z0 + 1 }, blockName: light });
-  blocks.push({ position: { x: x1 - 1, y: y0 + 1, z: z1 - 1 }, blockName: utility });
-
-  const result = await ctx.buildBlueprint({ name: "simple_box_house", blocks });
+  const materials = estimateMaterials(spec);
+  const result = await ctx.buildBlueprint(toBlueprint(spec));
   return {
     placed: result.placed.length,
     skippedProtected: result.skippedProtected.length,
-    bounds: { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } },
+    materials,
+    bounds: blueprintBounds(spec),
   };
 }
 

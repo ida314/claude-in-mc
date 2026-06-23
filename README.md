@@ -22,10 +22,16 @@ and **fuzzy/abstract** ones (`build a small starter house`).
 > `ENABLE_LIVE_EXECUTION` — a live [Mineflayer](https://github.com/PrismarineJS/mineflayer)
 > backend: connect/spawn/reconnect lifecycle, a no-dig pathfinder profile, and
 > live Safe-API implementations that route every destructive action through the
-> ProtectionService. Still to come: real embedding-based retrieval and a Baritone
-> backend. **Live execution is OFF by default — goals dry-run with mock execution,
-> generated code runs only in the restricted sandbox, and the bot connects to a
-> real server only when `ENABLE_LIVE_EXECUTION=true`.**
+> ProtectionService; a declarative **blueprint system** (palette + placements →
+> materials estimate, build order, verification scan) behind `buildBlueprint`; a
+> **World Oracle** extension point for seed/world intelligence (mock provider
+> now, cubiomes-ready) whose answers are exploration HINTS to verify in-world;
+> and an optional **Baritone backend** interface with a fail-closed placeholder
+> (the default remains the Mineflayer pathfinder). Still to come: real
+> embedding-based retrieval and a real Baritone/cubiomes integration. **Live
+> execution is OFF by default — goals dry-run with mock execution, generated code
+> runs only in the restricted sandbox, and the bot connects to a real server only
+> when `ENABLE_LIVE_EXECUTION=true`.**
 
 ## Core architectural principle
 
@@ -320,6 +326,105 @@ leave `ALLOW_DESTRUCTIVE_PROTECTED_ACTIONS=false`; watch
 ([`tests/live-integration.test.ts`](tests/live-integration.test.ts)) are
 **skipped** unless `MC_TEST_HOST` is set, so the default suite stays mocked.
 
+## Blueprints
+
+Structures are described declaratively as a [`BlueprintSpec`](src/build/blueprint.ts)
+— blueprint metadata, bounding dimensions, a **block palette** (short key → block
+id), and a list of palette-keyed **placements** — and the framework derives the
+rest:
+
+- **Required-materials estimator** (`estimateMaterials`) — block id → count.
+- **Build order** (`buildOrder`) — a simple bottom-up order (each layer before the
+  one above), so a placement never floats above an un-built support.
+- **Verification scan** (`scanBlueprint`) — walks the spec against the built world
+  and reports present / missing / mismatched placements (matched by block family).
+- **Resolution** (`toBlueprint`) — produces the concrete placement list the
+  `buildBlueprint` Safe API consumes.
+
+The blueprint module performs **no world mutation and bypasses no safety**: it
+only produces the placement list, which `buildBlueprint` then applies **block by
+block through the ProtectionService**. `buildBlueprint` refuses to clear protected
+blocks and refuses to place inside protected regions (reporting each skipped
+position) unless the two-key override is active for that named run. The
+`build_simple_box_house` built-in authors a spec via `boxHouseBlueprint(...)` and
+returns its estimated materials and bounds; `verify_basic_house` /
+[`verifyBlueprint`](src/verify/deterministic.ts) scan those bounds. A build that
+"succeeded" only by bypassing protection still **fails verification** when
+`verifyBlueprint` is ANDed with `verifyNoProtectionViolations`.
+
+A worked example lives at [`examples/blueprint.json`](examples/blueprint.json).
+
+## World Oracle (seed/world intelligence)
+
+The [`WorldOracle`](src/world/oracle.ts) is an extension point for seed/world
+intelligence — `getNearestBiome`, `getNearestStructure`, `getResourceHint`,
+`getBiomeAt`, `getSeedInfo`. **Answers are HINTS, never ground truth:**
+
+- Nearest biome/structure answers guide **where to explore** (approximate).
+- Resource answers are **heuristics** (ore Y-bands, surface strategies), not
+  block-exact coordinates — the agent must branch-mine / search and **verify
+  in-world** before acting. Every result carries a `confidence` and a `source`.
+
+The shipped [`MockWorldOracle`](src/world/mockOracle.ts) fabricates deterministic,
+explicitly low-confidence answers (real ore Y-bands; synthetic biome/structure
+positions) without a real seed. The interface is shaped so a local seed tool
+(e.g. **cubiomes** via a child process or WASM) can be dropped in later behind the
+same methods, returning `confidence: "exact"` for queries it can actually compute.
+
+## Baritone backend (optional, placeholder)
+
+The default movement/mining backend is **always the Mineflayer pathfinder**. The
+[`ExecutionBackend`](src/live/baritone.ts) interface (`navigateTo`,
+`mineBlockType`, `buildSchematic`, `cancel`) leaves room for a future **Baritone**
+long-range backend, but Baritone is **not required** and the shipped
+`BaritoneBackend` is a **fail-closed placeholder**:
+
+- Baritone is OFF by default (`ENABLE_BARITONE_BACKEND=false`) and is **never the
+  default executor** even when enabled — `createExecutionBackend` always returns
+  the Mineflayer backend and merely warns.
+- Before delegating any task, the task area is checked against protected regions
+  (`assertBaritoneTaskSafe`): an overlapping area is **refused** — no broad
+  `#mine`/`#build` inside protected regions. Prefer coordinate-bounded tasks
+  **outside** them.
+- Baritone executes opaque commands and the placeholder **cannot enforce per-block
+  protection**, so **destructive Baritone tasks fail closed** unless a future
+  bridge proves block-level protection. Until then, bulk mining/building runs
+  through the protection-gated Safe API (`gatherBlock`/`clearArea`/`buildBlueprint`).
+
+## Examples
+
+[`examples/`](examples/) ships tracked, illustrative artifacts for every format
+the framework reads/writes: a [blueprint spec](examples/blueprint.json), a
+[protected-regions config](examples/protected-regions.json), a full
+[built-in skill artifact](examples/builtin-skill-metadata.json), and an
+[example run](examples/example-run/) (`observations.jsonl` +
+`protection-events.jsonl` + a trimmed summary). All coordinates are synthetic.
+
+## Current limitations
+
+- **Live execution is lightly exercised end-to-end.** It is verified offline via
+  a fake adapter; smelt is best-effort, drop-collection after digging is
+  best-effort, and `placeBlock` uses a simple reference-face heuristic. The live
+  integration test is skipped unless `MC_TEST_HOST` is set.
+- **No real Baritone or cubiomes integration.** Both ship as interfaces +
+  placeholders/mocks; the World Oracle's answers are synthetic, and the Baritone
+  backend is fail-closed and unattached.
+- **Embeddings are a placeholder.** Skill retrieval works without them; real
+  embedding-based retrieval is future work.
+- **Sandbox is `node:vm`, not a true VM/process isolate.** Generated code is
+  statically screened and budgeted, but stronger isolation is a later phase.
+- **Build order is intentionally simple** (bottom-up); it is not dependency-aware
+  (e.g. scaffolding for overhangs).
+
+## Next milestones
+
+- Real seed intelligence (cubiomes) behind the `WorldOracle` interface, returning
+  `confidence: "exact"` for biome/structure queries.
+- A real Baritone bridge that can prove per-block protection (or remains
+  fail-closed for destructive tasks).
+- Embedding-backed skill retrieval; schematic import/export for blueprints.
+- Hardened isolation for generated skills; broader live-world validation.
+
 ## Requirements
 
 - Node.js >= 20 (developed on Node 25)
@@ -418,6 +523,11 @@ src/
     types.ts              # the uniform Verifier interface + VerifierResult
     deterministic.ts      # inventory/block/region/house/no-violation verifiers
     fuzzy.ts              # LLM-rubric verifier (fails closed) + mock judge
+  build/            # declarative blueprint system
+    blueprint.ts          # BlueprintSpec + materials estimator/build order/scan/resolve
+  world/            # seed/world intelligence (HINTS, not truth)
+    oracle.ts             # WorldOracle interface (biome/structure/resource/seed)
+    mockOracle.ts         # deterministic mock provider (cubiomes-ready)
   live/             # live Mineflayer backend (behind ENABLE_LIVE_EXECUTION)
     botTypes.ts           # typed BotAdapter boundary + inventory/conn conversions
     movements.ts          # safe (no-dig, no-place) pathfinder movement profile
@@ -425,7 +535,9 @@ src/
     mineflayerAdapter.ts  # the ONLY Mineflayer import (lazy) + connect/spawn session
     liveBot.ts            # connect/spawn/ready/disconnect/reconnect lifecycle manager
     liveRunner.ts         # LiveSkillRunner (mode "live"): built-ins + sandboxed skills
+    baritone.ts           # ExecutionBackend iface + Mineflayer default + fail-closed Baritone
 tests/              # node:test suites
+examples/           # tracked sample artifacts (blueprint, regions, skill, run logs)
 data/               # local-first state (git-ignored)
   skills/  runs/  logs/  world-cache/  config/
   skills/<skill_id>/metadata.json        # skill artifact (impl + versions/ alongside)

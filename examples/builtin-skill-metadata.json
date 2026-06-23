@@ -1,0 +1,42 @@
+{
+  "id": "gather_block",
+  "name": "gather_block",
+  "description": "Harvest a quantity of a block, skipping protected/base blocks.",
+  "goalSchema": {
+    "description": "Gather count of blockName",
+    "parameters": {
+      "blockName": "string",
+      "count": "number"
+    }
+  },
+  "preconditions": [
+    "a suitable tool is equipped for the block"
+  ],
+  "requiredItems": [],
+  "requiredTools": [],
+  "implementation": "export default async function gatherBlockSkill(ctx,params){const blockName=String(params.blockName??\"oak_log\");const count=Math.max(1,Number(params.count??1));const result=await ctx.gatherBlock(blockName,count);if(result.gathered<count&&result.suggestion){await ctx.logObservation(result.suggestion)}return{gathered:result.gathered,skipped:result.skipped.length}}\n",
+  "examples": [
+    {
+      "goal": "gather 16 oak logs",
+      "params": {
+        "blockName": "oak_log",
+        "count": 16
+      }
+    }
+  ],
+  "successVerifier": "inventory contains >= count blockName (verifyInventoryCount)",
+  "failureHistory": [],
+  "embedding": {
+    "text": "gather_block. Harvest a quantity of a block, skipping protected/base blocks.. tags: gather, resource",
+    "model": null,
+    "vector": null
+  },
+  "tags": [
+    "gather",
+    "resource"
+  ],
+  "createdAt": 1782172800000,
+  "updatedAt": 1782172800000,
+  "version": 1,
+  "status": "approved"
+}

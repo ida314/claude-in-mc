@@ -1,0 +1,49 @@
+{
+  "regions": [
+    {
+      "name": "main_base",
+      "dimension": "overworld",
+      "min": { "x": -64, "y": -64, "z": -64 },
+      "max": { "x": 64, "y": 320, "z": 64 },
+      "tags": ["base", "storage", "do_not_break"],
+      "notes": "Main base, storage room, and nearby farms."
+    },
+    {
+      "name": "nether_hub",
+      "dimension": "nether",
+      "min": { "x": -16, "y": 0, "z": -16 },
+      "max": { "x": 16, "y": 128, "z": 16 },
+      "tags": ["portal", "transit"],
+      "notes": "Nether portal hub — keep portals and pathways intact."
+    }
+  ],
+  "protectedBlockTypes": [
+    "chest",
+    "trapped_chest",
+    "barrel",
+    "furnace",
+    "blast_furnace",
+    "smoker",
+    "crafting_table",
+    "enchanting_table",
+    "anvil",
+    "beacon",
+    "hopper",
+    "redstone_wire",
+    "repeater",
+    "comparator",
+    "observer",
+    "piston",
+    "sticky_piston",
+    "lever",
+    "button",
+    "pressure_plate",
+    "bed",
+    "door",
+    "trapdoor",
+    "lantern",
+    "torch",
+    "nether_portal",
+    "end_portal_frame"
+  ]
+}

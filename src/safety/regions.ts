@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 
-import type { Dimension, Position } from "../types/index.js";
+import type { Bounds, Dimension, Position } from "../types/index.js";
 import { DATA_DIRS } from "../storage/paths.js";
 
 /** A user-defined region the agent must not damage or build into. */
@@ -84,6 +84,41 @@ export function regionContains(region: ProtectedRegion, pos: Position): boolean 
     pos.y <= r.max.y &&
     pos.z >= r.min.z &&
     pos.z <= r.max.z
+  );
+}
+
+/**
+ * True if an axis-aligned cuboid `bounds` overlaps the region's cuboid (corners
+ * in any order). Inclusive on every axis. Used to check whether a coordinate-
+ * bounded task (e.g. a Baritone #mine area) intersects a protected region.
+ */
+export function regionOverlapsBounds(region: ProtectedRegion, bounds: Bounds): boolean {
+  const r = normalizeRegion(region);
+  const lo = {
+    x: Math.min(bounds.min.x, bounds.max.x),
+    y: Math.min(bounds.min.y, bounds.max.y),
+    z: Math.min(bounds.min.z, bounds.max.z),
+  };
+  const hi = {
+    x: Math.max(bounds.min.x, bounds.max.x),
+    y: Math.max(bounds.min.y, bounds.max.y),
+    z: Math.max(bounds.min.z, bounds.max.z),
+  };
+  return (
+    lo.x <= r.max.x && hi.x >= r.min.x &&
+    lo.y <= r.max.y && hi.y >= r.min.y &&
+    lo.z <= r.max.z && hi.z >= r.min.z
+  );
+}
+
+/** Every region (in declared order) that overlaps `bounds` in `dimension`. */
+export function regionsOverlappingBounds(
+  regions: readonly ProtectedRegion[],
+  bounds: Bounds,
+  dimension: Dimension,
+): ProtectedRegion[] {
+  return regions.filter(
+    (r) => r.dimension === dimension && regionOverlapsBounds(r, bounds),
   );
 }
 

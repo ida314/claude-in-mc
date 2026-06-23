@@ -36,3 +36,13 @@ export {
 } from "./liveBot.js";
 
 export { LiveSkillRunner } from "./liveRunner.js";
+
+export {
+  createExecutionBackend,
+  assertBaritoneTaskSafe,
+  MineflayerBackend,
+  BaritoneBackend,
+  type ExecutionBackend,
+  type ExecutionBackendDeps,
+  type BaritoneBackendOptions,
+} from "./baritone.js";

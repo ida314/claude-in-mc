@@ -14,7 +14,7 @@
  * only be disabled with BOTH a config allowance and an explicit per-run option.
  */
 
-import type { Dimension, Position } from "../types/index.js";
+import type { Bounds, Dimension, Position } from "../types/index.js";
 import {
   isBaseMarker,
   isLeaf,
@@ -25,6 +25,7 @@ import {
 } from "./blocks.js";
 import {
   findRegionAt,
+  regionsOverlappingBounds,
   type ProtectedRegion,
 } from "./regions.js";
 
@@ -197,6 +198,15 @@ export class ProtectionService {
   /** Is this block id one of the protected block families? */
   isBlockTypeProtected(blockName: string): boolean {
     return isProtectedBlockType(blockName, this.protectedBlockTypes);
+  }
+
+  /**
+   * Protected regions that overlap a cuboid in `dimension`. Used to check a
+   * coordinate-bounded task (e.g. a Baritone #mine/#build area) against
+   * protected regions BEFORE delegating it to an opaque backend.
+   */
+  regionsOverlapping(bounds: Bounds, dimension: Dimension): ProtectedRegion[] {
+    return regionsOverlappingBounds(this.regions, bounds, dimension);
   }
 
   /**

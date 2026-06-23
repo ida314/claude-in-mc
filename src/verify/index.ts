@@ -17,6 +17,7 @@ export {
   verifyReachedRegion,
   verifyNoProtectionViolations,
   verifyBasicHouse,
+  verifyBlueprint,
   combineVerifiers,
   type BasicHouseOptions,
 } from "./deterministic.js";

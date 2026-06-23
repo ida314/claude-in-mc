@@ -12,6 +12,7 @@
 import type { Bounds, Position } from "../types/index.js";
 import type { WorldView } from "../safety/protectionService.js";
 import { blockMatchesType, normalizeBlockName } from "../safety/blocks.js";
+import { scanBlueprint, type BlueprintSpec } from "../build/blueprint.js";
 import {
   boundsContains,
   makeResult,
@@ -373,6 +374,60 @@ export function verifyBasicHouse(bounds: Bounds, opts: BasicHouseOptions = {}): 
           reasons,
           missingRequirements,
           recommendedNextActions: missingRequirements.map((m) => `add ${m}`),
+        }),
+      );
+    },
+  };
+}
+
+/**
+ * Verify a structure was built to a {@link BlueprintSpec}: every non-air
+ * placement is present in-world (matched by block family). Walks the spec's
+ * placements via `world.blockAt` — no LLM. `minMatchRatio` (default 1.0)
+ * requires a full build; lower it to accept a partial structure.
+ *
+ * Pair with {@link verifyNoProtectionViolations} (via {@link combineVerifiers})
+ * so a build that "succeeded" by clearing/placing through protected blocks
+ * still fails verification.
+ */
+export function verifyBlueprint(spec: BlueprintSpec, minMatchRatio = 1.0): Verifier {
+  return {
+    kind: "deterministic",
+    description: `structure matches blueprint "${spec.metadata.name}"`,
+    verify(input) {
+      if (!input.world) {
+        return Promise.resolve(
+          makeResult({
+            success: false,
+            reasons: ["no world evidence — failing closed"],
+            missingRequirements: ["world scan"],
+          }),
+        );
+      }
+      const scan = scanBlueprint(input.world, spec);
+      const success = scan.matchRatio >= minMatchRatio;
+      const missing = [
+        ...scan.missing.map(
+          (m) => `${m.blockName} at ${m.position.x},${m.position.y},${m.position.z}`,
+        ),
+        ...scan.mismatched.map(
+          (m) =>
+            `${m.expected} at ${m.position.x},${m.position.y},${m.position.z} (found ${m.found})`,
+        ),
+      ];
+      return Promise.resolve(
+        makeResult({
+          success,
+          score: scan.matchRatio,
+          reasons: [
+            `${scan.present}/${scan.expected} placements present ` +
+              `(${(scan.matchRatio * 100) | 0}%), need >= ${(minMatchRatio * 100) | 0}%`,
+            ...(scan.mismatched.length ? [`${scan.mismatched.length} mismatched block(s)`] : []),
+          ],
+          missingRequirements: success ? [] : missing.slice(0, 20),
+          recommendedNextActions: success
+            ? []
+            : ["place the missing/mismatched blueprint blocks (skipping protected cells)"],
         }),
       );
     },

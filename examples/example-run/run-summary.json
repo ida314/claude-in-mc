@@ -1,0 +1,26 @@
+{
+  "_comment": "Illustrative, trimmed run summary. A real run record (data/runs/<run_id>.json) carries the full plan, per-subgoal attempts, generated skills, and verifier output — inspect one with `npm run runs:show <run_id>`.",
+  "runId": "goal_0c3a",
+  "userGoal": "gather 16 oak logs",
+  "goalKind": "concrete",
+  "planner": "mock",
+  "mode": "live",
+  "status": "succeeded",
+  "selectedSkills": ["navigate_to", "gather_block", "verify_inventory_count"],
+  "finalResult": {
+    "subgoalsSucceeded": 2,
+    "subgoalsTotal": 2,
+    "reason": "inventory contains >= 16 oak_log (verifyInventoryCount): have 16 oak_log, need 16"
+  },
+  "counts": {
+    "observations": 3,
+    "protectionEvents": 1
+  },
+  "protectionEvents": [
+    {
+      "decision": "denied",
+      "reason": "Wood bordered a base chest — refused, harvested a wild tree farther out instead.",
+      "matchedRule": "adjacent_to_base_block:chest"
+    }
+  ]
+}

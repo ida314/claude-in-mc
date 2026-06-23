@@ -1,0 +1,1 @@
+{"timestamp":"2026-06-23T12:00:25.400Z","decision":"denied","action":"break","actionLabel":"gatherBlock oak_log","position":{"x":12,"y":65,"z":4},"blockType":"oak_log","reason":"Wood at this position borders a base block (\"chest\") — likely part of a player build.","matchedRule":"adjacent_to_base_block:chest","confidence":"certain","goalId":"goal_0c3a","subgoalId":"sg_1"}
